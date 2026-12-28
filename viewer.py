@@ -5,6 +5,7 @@ GEM-RSC-Anzeiger
 Zeigt den Inhalt einer GEM-Resource-Datei:
   - Bilder:  senkrecht nach Bäumen gruppiert in Objektreihenfolge,
              waagerecht nach Anzahl der Bitebenen
+  - Bäume:   alle Objektbäume als Gliederung mit Typ, Inhalt, Lage, Flags, Status
   - Strings: alle freien Strings; Alerts zusätzlich als Alertbox
 
 Aufruf:  python3 viewer.py [DATEI.RSC] [DATEI.DEF]
@@ -23,12 +24,14 @@ from PyQt6.QtCore import QSettings, Qt
 from PyQt6.QtGui import QAction, QColor, QFont, QFontDatabase, QImage, QKeySequence, QPainter, QPalette, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QGridLayout, QLabel,
-    QMainWindow, QMessageBox, QSpinBox, QStackedWidget, QStyle, QTableWidget, QTableWidgetItem,
-    QTabWidget, QToolBar, QVBoxLayout, QWidget,
+    QHBoxLayout, QMainWindow, QMessageBox, QPushButton, QSpinBox, QStackedWidget, QStyle,
+    QTableWidget, QTableWidgetItem, QTabWidget, QToolBar, QTreeWidget, QTreeWidgetItem,
+    QVBoxLayout, QWidget,
 )
 
 import alerts
 import objdraw
+import objinfo
 import render
 import rsc
 from palettes import PALETTES
@@ -43,8 +46,10 @@ BACKGROUNDS = {
     'desktop': 'Desktop (Grün)',
 }
 
-TABS = ('images', 'strings')                    # Reihenfolge der Reiter
-DEFAULT_ZOOM = {'images': 3, 'strings': 1}
+TABS = ('images', 'trees', 'strings')           # Reihenfolge der Reiter
+DEFAULT_ZOOM = {'images': 3, 'strings': 1}      # Reiter mit Grafik
+TREE_KINDS = {0: 'unbekannt', 1: 'Panel', 2: 'Menü', 3: 'Dialog', 5: 'freier Baum'}
+TREE_COLUMNS = ['Objekt', 'Typ', 'Inhalt', 'Position', 'Größe', 'Flags', 'Status', 'ob_spec']
 SPLIT_PER_ROW = 5          # Teilbilder pro Zeile in der zerlegten Ansicht
 TOP_LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
 
@@ -174,7 +179,7 @@ class Viewer(QMainWindow):
         s = self.settings
         old_zoom = s.value('zoom', DEFAULT_ZOOM['images'])          # Einstellung vor den Reitern
         self.zooms = {k: max(1, min(12, int(s.value(f'zoom/{k}', old_zoom if k == 'images' else DEFAULT_ZOOM[k]))))
-                      for k in TABS}
+                      for k in DEFAULT_ZOOM}
         self.palette_key = s.value('palette', 'falcon')
         if self.palette_key not in PALETTES:
             self.palette_key = 'falcon'
@@ -316,9 +321,31 @@ class Viewer(QMainWindow):
         self.strings_table = make_table(['Nr.', 'Inhalt', 'Alertbox'])
         self.strings_table.setWordWrap(True)
 
+        self.tree_view = QTreeWidget()
+        self.tree_view.setColumnCount(len(TREE_COLUMNS))
+        self.tree_view.setHeaderLabels(TREE_COLUMNS)
+        self.tree_view.setAlternatingRowColors(True)
+        self.tree_view.setUniformRowHeights(True)
+        trees_page = QWidget()
+        tl = QVBoxLayout(trees_page)
+        tl.setContentsMargins(0, 4, 0, 0)
+        tl.setSpacing(4)
+        bar = QHBoxLayout()
+        bar.setContentsMargins(6, 0, 6, 0)
+        for text, slot in (('Alle aufklappen', self.tree_view.expandAll),
+                           ('Nur Bäume', lambda: self.tree_view.expandToDepth(0)),
+                           ('Alle zuklappen', self.tree_view.collapseAll)):
+            button = QPushButton(text)
+            button.clicked.connect(slot)
+            bar.addWidget(button)
+        bar.addStretch(1)
+        tl.addLayout(bar)
+        tl.addWidget(self.tree_view, 1)
+
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(self.table, 'Bilder')
+        self.tabs.addTab(trees_page, 'Bäume')
         self.tabs.addTab(self.strings_table, 'Strings')
         self.tabs.currentChanged.connect(self.tab_changed)
 
@@ -417,7 +444,8 @@ class Viewer(QMainWindow):
             self.info.hide()
             return
 
-        fill = {'images': (self.table, self._fill_images), 'strings': (self.strings_table, self._fill_strings)}
+        fill = {'images': (self.table, self._fill_images), 'trees': (self.tree_view, self._fill_trees),
+                'strings': (self.strings_table, self._fill_strings)}
         self.setUpdatesEnabled(False)
         try:
             for key in tabs or TABS:
@@ -429,8 +457,9 @@ class Viewer(QMainWindow):
             self.setUpdatesEnabled(True)
 
         n_images = sum(len(g.items) for g in res.groups)
-        self.tabs.setTabText(0, f'Bilder ({n_images})')
-        self.tabs.setTabText(1, f'Strings ({len(res.strings)})')
+        self.tabs.setTabText(TABS.index('images'), f'Bilder ({n_images})')
+        self.tabs.setTabText(TABS.index('trees'), f'Bäume ({len(res.trees)})')
+        self.tabs.setTabText(TABS.index('strings'), f'Strings ({len(res.strings)})')
         self.setWindowTitle(f'{self.rsc_path.name} – {APP_NAME}')
         self.info.setText(self._summary(res))
         self.info.show()
@@ -545,6 +574,101 @@ class Viewer(QMainWindow):
         t.resizeRowsToContents()
         stretch_last(t)
 
+    def _fill_trees(self, res: rsc.Resource):
+        tv = self.tree_view
+        collapsed = set()                      # Auf-/Zuklappzustand über den Neuaufbau retten
+        stack = [tv.topLevelItem(i) for i in range(tv.topLevelItemCount())]
+        while stack:
+            it = stack.pop()
+            if it.childCount() and not it.isExpanded():
+                collapsed.add(it.data(0, Qt.ItemDataRole.UserRole))
+            stack.extend(it.child(i) for i in range(it.childCount()))
+        had_items = tv.topLevelItemCount() > 0
+        tv.clear()
+
+        mode = self.screen_mode
+        wchar, hchar = mode.font.width, mode.font.height
+        bold = QFont(tv.font())
+        bold.setBold(True)
+        mono = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        muted = self.palette().color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text)
+        bad = QColor('#c00000')
+
+        def add_objects(parent: QTreeWidgetItem, root: rsc.Object, tree: int | None):
+            todo = [(parent, root)]
+            while todo:
+                par, obj = todo.pop(0)
+                label = str(obj.obj if obj.obj is not None else obj.index)
+                name = self.names.objects.get((tree, obj.obj)) if self.names and tree is not None else None
+                if name:
+                    label += f' · {name}'
+                typ = objinfo.type_name(obj) + (f' ({obj.ext_type})' if obj.ext_type else '')
+                item = QTreeWidgetItem([label, typ, objinfo.content(obj), objinfo.position(obj),
+                                        objinfo.size(obj), objinfo.flag_names(obj.flags),
+                                        objinfo.state_names(obj.state), objinfo.details(obj)])
+                item.setData(0, Qt.ItemDataRole.UserRole, ('obj', obj.index))
+                item.setFont(2, mono)                          # RSC-Texte sind für Festbreite gesetzt
+                tip = objinfo.tooltip(obj, wchar, hchar, mode.name)
+                for c in range(len(TREE_COLUMNS)):
+                    item.setToolTip(c, tip)
+                if obj.flags & 0x0080:                         # HIDETREE
+                    for c in range(len(TREE_COLUMNS)):
+                        item.setForeground(c, muted)
+                if obj.error or (obj.item is not None and obj.item.kind == 'error'):
+                    item.setForeground(2, bad)
+                par.addChild(item)
+                todo.extend((item, child) for child in obj.children)
+
+        def add_top(title: str, key) -> QTreeWidgetItem:
+            top = QTreeWidgetItem([title])
+            top.setData(0, Qt.ItemDataRole.UserRole, key)
+            top.setFont(0, bold)
+            tv.addTopLevelItem(top)
+            top.setFirstColumnSpanned(True)
+            return top
+
+        for tree in res.trees:
+            title = f'Baum {tree.index}'
+            name = self.names.trees.get(tree.index) if self.names else None
+            if name:
+                title += f' · {name}'
+            kind = self._tree_kind(tree)
+            if kind:
+                title += f' · {kind}'
+            top = add_top(f'{title}  —  {plural(len(tree.objects), "Objekt", "Objekte")}', ('tree', tree.index))
+            if tree.error:
+                note = QTreeWidgetItem([f'Fehler: {tree.error}'])
+                note.setForeground(0, bad)
+                top.addChild(note)
+            elif tree.root is not None:
+                add_objects(top, tree.root, tree.index)
+        if res.orphans:
+            top = add_top(f'Objekte außerhalb aller Bäume  —  {plural(len(res.orphans), "Objekt", "Objekte")}',
+                          ('orphans', 0))
+            for obj in res.orphans:
+                add_objects(top, obj, None)
+
+        tv.expandAll()
+        for c in range(len(TREE_COLUMNS) - 1):       # messen, solange alles sichtbar ist
+            tv.resizeColumnToContents(c)
+        cap = 40 * tv.fontMetrics().horizontalAdvance('n')
+        if tv.columnWidth(2) > cap:
+            tv.setColumnWidth(2, cap)
+        if had_items and collapsed:
+            stack = [tv.topLevelItem(i) for i in range(tv.topLevelItemCount())]
+            while stack:
+                it = stack.pop()
+                if it.data(0, Qt.ItemDataRole.UserRole) in collapsed:
+                    it.setExpanded(False)
+                stack.extend(it.child(i) for i in range(it.childCount()))
+
+    def _tree_kind(self, tree: rsc.Tree) -> str:
+        if self.names and tree.index in self.names.tree_types:
+            return TREE_KINDS.get(self.names.tree_types[tree.index], '')
+        if any(o.type == 32 for o in tree.objects):            # G_TITLE: Menüleiste
+            return 'Menü'
+        return ''
+
     def _group_title(self, g: rsc.Group) -> str:
         title = g.title
         if g.kind == 'tree' and self.names and g.index in self.names.trees:
@@ -616,12 +740,17 @@ class Viewer(QMainWindow):
     # ------------------------------------------------------------------ Einstellungen
 
     def tab_changed(self, _index: int):
-        self.zoom_box.blockSignals(True)
-        self.zoom_box.setValue(self.zooms[self.current_tab])
-        self.zoom_box.blockSignals(False)
+        tab = self.current_tab
+        self.zoom_box.setEnabled(tab in self.zooms)
+        if tab in self.zooms:
+            self.zoom_box.blockSignals(True)
+            self.zoom_box.setValue(self.zooms[tab])
+            self.zoom_box.blockSignals(False)
 
     def set_zoom(self, value: int):
         tab = self.current_tab
+        if tab not in self.zooms:
+            return
         self.zooms[tab] = value
         self.settings.setValue(f'zoom/{tab}', value)
         self.rebuild(tab)
@@ -640,7 +769,7 @@ class Viewer(QMainWindow):
     def set_screen(self, index: int):
         self.screen_key = self.screen_box.itemData(index)
         self.settings.setValue('screen', self.screen_key)
-        self.rebuild('strings')
+        self.rebuild('strings', 'trees')
 
     def set_threed(self, on: bool):
         self.threed = on

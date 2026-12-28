@@ -27,6 +27,8 @@ OBJ_TYPES = {
     30: 'G_FBOXTEXT', 31: 'G_ICON', 32: 'G_TITLE', 33: 'G_CICON',
 }
 IMAGE_TYPES = (G_IMAGE, G_ICON, G_CICON)
+STRING_TYPES = (26, 28, 32)          # G_BUTTON, G_STRING, G_TITLE
+TEXT_TYPES = (21, 22, 29, 30)        # G_TEXT, G_BOXTEXT, G_FTEXT, G_FBOXTEXT
 
 HEADER_FIELDS = (
     'vrsn', 'object', 'tedinfo', 'iconblk', 'bitblk', 'frstr', 'string', 'imdata', 'frimg',
@@ -138,6 +140,60 @@ class Group:
 
 
 @dataclass(eq=False)
+class Tedinfo:
+    offset: int
+    text: bytes                  # te_ptext
+    template: bytes              # te_ptmplt
+    valid: bytes                 # te_pvalid
+    font: int = 3                # 3 = IBM, 5 = SMALL (AES 4: 0..2 = GDOS)
+    fontid: int = 0
+    just: int = 0                # 0 links, 1 rechts, 2 zentriert
+    color: int = 0               # Farbwort wie bei G_BOX
+    fontsize: int = 0
+    thickness: int = 0
+    txtlen: int = 0
+    tmplen: int = 0
+
+
+@dataclass(eq=False)
+class Object:
+    index: int                   # Index im Objektfeld der Datei
+    offset: int                  # Dateioffset
+    next: int                    # ob_next/ob_head/ob_tail, relativ zur Baumwurzel
+    head: int
+    tail: int
+    type: int                    # ob_type & 0xFF
+    ext_type: int                # ob_type >> 8
+    flags: int
+    state: int
+    raw_spec: int                # ob_spec wie gespeichert
+    x: int                       # ob_x … ob_height wie gespeichert:
+    y: int                       #   Low-Byte Zeichen, High-Byte Pixel (vorzeichenbehaftet)
+    w: int
+    h: int
+    spec: int = -1               # ob_spec nach Auflösen von INDIRECT
+    tree: int | None = None
+    obj: int | None = None       # Objektnummer im Baum
+    text: bytes | None = None    # G_STRING, G_BUTTON, G_TITLE
+    ted: Tedinfo | None = None   # G_TEXT, G_BOXTEXT, G_FTEXT, G_FBOXTEXT
+    item: Item | None = None     # G_IMAGE, G_ICON, G_CICON
+    error: str | None = None
+    children: list[Object] = field(default_factory=list)
+
+    def __post_init__(self):
+        if self.spec == -1:
+            self.spec = self.raw_spec
+
+
+@dataclass(eq=False)
+class Tree:
+    index: int
+    root: Object | None = None
+    objects: list[Object] = field(default_factory=list)      # in Indexreihenfolge
+    error: str | None = None
+
+
+@dataclass(eq=False)
 class FreeString:
     index: int
     offset: int
@@ -162,6 +218,9 @@ class Resource:
     warnings: list[str]
     strings: list[FreeString] = field(default_factory=list)
     large: bool = False          # großes Format mit 32-Bit-Offsets
+    objects: list[Object] = field(default_factory=list)      # alle, in Dateireihenfolge
+    trees: list[Tree] = field(default_factory=list)
+    orphans: list[Object] = field(default_factory=list)      # zu keinem Baum gehörig
 
 
 @dataclass(eq=False)
@@ -257,24 +316,35 @@ def _header_problems(h: dict[str, int], size: int) -> list[str]:
     return p
 
 
-@dataclass
-class _Object:
-    index: int
-    next: int
-    head: int
-    tail: int
-    type: int
-    ext_type: int
-    flags: int
-    state: int
-    spec: int
-
-
-def _read_object(r: Reader, base: int, i: int) -> _Object:
+def _read_object(r: Reader, base: int, i: int) -> Object:
     o = base + i * SIZEOF_OBJECT
     t = r.w(o + 6)
-    return _Object(i, r.sw(o), r.sw(o + 2), r.sw(o + 4), t & 0xff, t >> 8,
-                   r.w(o + 8), r.w(o + 10), r.l(o + 12))
+    return Object(i, o, r.sw(o), r.sw(o + 2), r.sw(o + 4), t & 0xff, t >> 8,
+                  r.w(o + 8), r.w(o + 10), r.l(o + 12),
+                  r.w(o + 16), r.w(o + 18), r.w(o + 20), r.w(o + 22))
+
+
+def _parse_tedinfo(r: Reader, o: int) -> Tedinfo:
+    r.check(o, SIZEOF_TEDINFO)
+    ptext, ptmplt, pvalid = r.l(o), r.l(o + 4), r.l(o + 8)
+    return Tedinfo(o, r.cstr(ptext) if ptext else b'', r.cstr(ptmplt) if ptmplt else b'',
+                   r.cstr(pvalid) if pvalid else b'',
+                   font=r.sw(o + 12), fontid=r.w(o + 14), just=r.sw(o + 16), color=r.w(o + 18),
+                   fontsize=r.w(o + 20), thickness=r.sw(o + 22), txtlen=r.sw(o + 24),
+                   tmplen=r.sw(o + 26))
+
+
+def _decode_object(r: Reader, obj: Object) -> None:
+    """ob_spec auflösen (INDIRECT) und String bzw. TEDINFO lesen."""
+    try:
+        if obj.flags & INDIRECT:
+            obj.spec = r.l(obj.raw_spec)
+        if obj.type in STRING_TYPES:
+            obj.text = r.cstr(obj.spec)
+        elif obj.type in TEXT_TYPES:
+            obj.ted = _parse_tedinfo(r, obj.spec)
+    except RscError as e:
+        obj.error = str(e)
 
 
 def _iconblk_fields(r: Reader, o: int) -> dict[str, int]:
@@ -385,22 +455,33 @@ def _parse_cicons(r: Reader, h: dict[str, int], warnings: list[str]) -> list[dic
     return icons
 
 
-def _tree_members(objects: list[_Object], root: int) -> list[int]:
+def _build_tree(objects: list[Object], root: int, t: int, assigned: set[int], linked: set[int]) -> list[int]:
     """
     Objekte eines Baums (Durchlauf über head/next), in Indexreihenfolge.
     ob_head/ob_next zählen relativ zur Baumwurzel; der letzte Nachfolger zeigt
-    mit ob_next zurück auf das Elternobjekt.
+    mit ob_next zurück auf das Elternobjekt. Nebenbei werden Baumnummer,
+    Objektnummer und die Kinderlisten eingetragen (schleifenfest, ohne Rekursion).
     """
     n = len(objects)
     seen: set[int] = set()                      # relative Indizes
-    stack = [0]
+    linked.add(root)                            # linked: in der ganzen Datei schon als Kind
+    stack = [0]                                 # eingetragen; jedes nur einmal, damit kaputte
+                                                # Verweise keine Rauten bilden
     while stack:
         rel = stack.pop()
         if rel < 0 or root + rel >= n or rel in seen:
             continue
         seen.add(rel)
-        c, guard = objects[root + rel].head, 0
+        obj = objects[root + rel]
+        mine = root + rel not in assigned
+        if mine:
+            assigned.add(root + rel)
+            obj.tree, obj.obj, obj.children = t, rel, []
+        c, guard = obj.head, 0
         while c >= 0 and c != rel and root + c < n and guard < n:
+            if mine and root + c not in linked:
+                linked.add(root + c)
+                obj.children.append(objects[root + c])
             stack.append(c)
             c = objects[root + c].next
             guard += 1
@@ -449,12 +530,15 @@ def parse(data: bytes) -> Resource:
         except RscError as e:
             warnings.append(f'Farb-Icons konnten nicht gelesen werden: {e}')
 
+    for obj in objects:
+        _decode_object(r, obj)
+
     used_bitblk: set[int] = set()
     used_iconblk: set[int] = set()
     used_cicon: set[int] = set()
 
-    def image_for_object(obj: _Object) -> dict:
-        spec = r.l(obj.spec) if obj.flags & INDIRECT else obj.spec
+    def image_for_object(obj: Object) -> dict:
+        spec = obj.spec
         if obj.type == G_IMAGE:
             used_bitblk.add(spec)
             return _parse_bitblk(r, spec)
@@ -477,35 +561,48 @@ def parse(data: bytes) -> Resource:
         return item
 
     groups: list[Group] = []
+    trees: list[Tree] = []
     in_tree: set[int] = set()
+    assigned: set[int] = set()
+    linked: set[int] = set()
 
     # Bäume in der Reihenfolge von rsh_trindex
     for t in range(h['ntree']):
         group = Group('tree', f'Baum {t}', index=t)
         groups.append(group)
+        tree = Tree(t)
+        trees.append(tree)
         root_off = r.l(h['trindex'] + 4 * t)
         rel = root_off - h['object']
         if rel < 0 or rel % SIZEOF_OBJECT or rel // SIZEOF_OBJECT >= h['nobs']:
-            group.error = f'Wurzelobjekt bei {hexoff(root_off)} ist kein gültiges Objekt'
+            group.error = tree.error = f'Wurzelobjekt bei {hexoff(root_off)} ist kein gültiges Objekt'
             warnings.append(f'Baum {t}: {group.error}')
             continue
         root = rel // SIZEOF_OBJECT
-        members = _tree_members(objects, root)
+        members = _build_tree(objects, root, t, assigned, linked)
         group.object_count = len(members)
+        tree.root = objects[root]
+        tree.objects = [objects[i] for i in members]
         for idx in members:
             in_tree.add(idx)
             obj = objects[idx]
             if obj.type in IMAGE_TYPES:
-                group.items.append(make_item(
+                item = make_item(
                     Item(f'Obj {idx - root}', OBJ_TYPES[obj.type], tree=t, obj=idx - root),
-                    lambda obj=obj: image_for_object(obj)))
+                    lambda obj=obj: image_for_object(obj))
+                group.items.append(item)
+                if obj.item is None:
+                    obj.item = item
 
-    # Bildobjekte, die zu keinem Baum gehören
-    orphans = [o for o in objects if o.type in IMAGE_TYPES and o.index not in in_tree]
+    # Objekte, die zu keinem Baum gehören
+    orphan_objects = [o for o in objects if o.index not in in_tree]
+    orphans = [o for o in orphan_objects if o.type in IMAGE_TYPES]
     if orphans:
-        groups.append(Group('orphans', 'Objekte außerhalb aller Bäume', [
-            make_item(Item(f'Objekt {o.index}', OBJ_TYPES[o.type]), lambda o=o: image_for_object(o))
-            for o in orphans]))
+        items = []
+        for o in orphans:
+            o.item = make_item(Item(f'Objekt {o.index}', OBJ_TYPES[o.type]), lambda o=o: image_for_object(o))
+            items.append(o.item)
+        groups.append(Group('orphans', 'Objekte außerhalb aller Bäume', items))
 
     # Freie Bilder
     if h['nimages']:
@@ -555,6 +652,7 @@ def parse(data: bytes) -> Resource:
         header=h, extended=extended, file_size=size,
         object_count=len(objects), cicon_count=len(cicons),
         groups=groups, planes=sorted(planes), warnings=warnings, strings=strings, large=large,
+        objects=objects, trees=trees, orphans=orphan_objects,
     )
 
 
