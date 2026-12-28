@@ -11,6 +11,7 @@ Zeigt den Inhalt einer GEM-Resource-Datei:
   - Bilder:  senkrecht nach Bäumen gruppiert in Objektreihenfolge,
              waagerecht nach Anzahl der Bitebenen
   - Mauszeiger: Zeigerdateien wie EMUCURS.RSC, gezeichnet wie vom VDI, mit Hotspot
+  - Datei:   Kopffelder mit Bedeutung und Belegungsplan aller Bytes
 
 Aufruf:  python3 viewer.py [DATEI.RSC] [NAMENSDATEI]
 
@@ -35,13 +36,14 @@ from PyQt6.QtGui import (QAction, QColor, QFont, QFontDatabase, QIcon, QImage, Q
                          QPalette, QPen, QPixmap)
 from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QGridLayout, QLabel,
-    QHBoxLayout, QMainWindow, QMenu, QMessageBox, QPushButton, QSpinBox, QStackedWidget, QStyle,
-    QTableWidget, QTableWidgetItem, QTabWidget, QToolBar, QTreeWidget, QTreeWidgetItem,
+    QHBoxLayout, QMainWindow, QMenu, QMessageBox, QPushButton, QSpinBox, QSplitter, QStackedWidget, QStyle,
+    QTableWidget, QTableWidgetItem, QTabWidget, QToolBar, QToolTip, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
 
 import alerts
 import dialogs
+import filemap
 import mforms
 import objdraw
 import objinfo
@@ -59,9 +61,9 @@ BACKGROUNDS = {
     'desktop': 'Desktop-Raster',
 }
 
-TABS = ('trees', 'menus', 'dialogs', 'strings', 'images', 'cursors')    # Reihenfolge der Reiter
+TABS = ('trees', 'menus', 'dialogs', 'strings', 'images', 'cursors', 'file')    # Reihenfolge der Reiter
 TAB_TITLES = {'trees': 'Bäume', 'menus': 'Menüs', 'dialogs': 'Dialoge', 'strings': 'Strings', 'images': 'Bilder',
-              'cursors': 'Mauszeiger'}
+              'cursors': 'Mauszeiger', 'file': 'Datei'}
 DEFAULT_ZOOM = {'menus': 1, 'dialogs': 1, 'strings': 1, 'images': 3, 'cursors': 8}   # Reiter mit Grafik
 HOTSPOT_COLOR = QColor('#e00000')
 DIALOG_PLANES = (1, 2, 4, 8)          # wählbare Farbtiefen für Menüs und Dialoge (2 bis 256 Farben)
@@ -243,6 +245,56 @@ class OutlineView(QTreeWidget):
         self.fit_last()
 
 
+class FileBar(QWidget):
+    """Belegung der Datei als waagerechter Balken; Bereiche in den Farben ihrer Kategorie."""
+
+    def __init__(self, on_click=None):
+        super().__init__()
+        self.map: filemap.FileMap | None = None
+        self.on_click = on_click
+        self.setFixedHeight(26)
+        self.setMouseTracking(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def set_map(self, fm: filemap.FileMap | None):
+        self.map = fm
+        self.update()
+
+    def _x(self, offset: int) -> float:
+        return offset * (self.width() - 1) / max(1, self.map.size)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor('#ffffff'))
+        if self.map is None:
+            return
+        h = self.height()
+        for reg in self.map.regions:
+            x0, x1 = self._x(reg.start), self._x(reg.end)
+            if reg.cat in ('unused', 'pad'):
+                x1 = max(x1, x0 + 1)          # kleine Lücken trotzdem sichtbar
+            p.fillRect(QRectF(x0, 0, x1 - x0, h), QColor(f'#{filemap.CATEGORIES[reg.cat][1]:06X}'))
+        p.setPen(QColor('#808080'))
+        p.drawRect(0, 0, self.width() - 1, h - 1)
+
+    def region_at(self, x: float) -> filemap.Region | None:
+        if self.map is None:
+            return None
+        offset = x / max(1, self.width() - 1) * self.map.size
+        return next((r for r in self.map.regions if r.start <= offset < r.end), None)
+
+    def mouseMoveEvent(self, event):
+        reg = self.region_at(event.position().x())
+        if reg is not None:
+            QToolTip.showText(event.globalPosition().toPoint(),
+                              f'0x{reg.start:04X}–0x{reg.end - 1:04X} · {num(reg.size)} Byte · {reg.name}', self)
+
+    def mousePressEvent(self, event):
+        reg = self.region_at(event.position().x())
+        if reg is not None and self.on_click is not None:
+            self.on_click(reg)
+
+
 class Cell(QWidget):
     """Tabellenzelle: ein Bild in einer Ebenenzahl, optional mit seinen Einzelebenen."""
 
@@ -314,6 +366,7 @@ class Viewer(QMainWindow):
 
         self.resource: rsc.Resource | None = None
         self.cursors: mforms.CursorSet | None = None
+        self.file_map: filemap.FileMap | None = None
         self._dialog_cache: dict[tuple, objdraw.Screen] = {}
         self.rsc_path: Path | None = None
         self.def_path: Path | None = None
@@ -444,6 +497,33 @@ class Viewer(QMainWindow):
         self.dialogs_table = make_table(['Baum', 'Darstellung'])
         self.strings_table = make_table(['Nr.', 'Inhalt', 'Alertbox'])
         self.cursors_table = make_table(['Zeiger', 'Darstellung', 'Maske', 'Daten'])
+        self.header_table = make_table(['Feld', 'Offset', 'Wert', 'Bedeutung'])
+        self.map_table = make_table(['Von', 'Bis', 'Länge', 'Inhalt', 'Einzelheiten'])
+        for t in (self.header_table, self.map_table):              # kompakte Zeilen
+            t.verticalHeader().setDefaultSectionSize(t.fontMetrics().height() + 8)
+        self.map_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.map_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.file_bar = FileBar(on_click=self._show_region)
+        self.file_legend = QLabel()
+        self.file_legend.setTextFormat(Qt.TextFormat.RichText)
+        self.file_legend.setWordWrap(True)
+        file_page = QSplitter(Qt.Orientation.Vertical)
+        top = QWidget()
+        tl = QVBoxLayout(top)
+        tl.setContentsMargins(6, 4, 6, 0)
+        tl.addWidget(QLabel('<b>Kopf</b>'))
+        tl.addWidget(self.header_table, 1)
+        bottom = QWidget()
+        bl = QVBoxLayout(bottom)
+        bl.setContentsMargins(6, 4, 6, 0)
+        bl.addWidget(QLabel('<b>Belegung</b>'))
+        bl.addWidget(self.file_legend)
+        bl.addWidget(self.file_bar)
+        bl.addWidget(self.map_table, 1)
+        file_page.addWidget(top)
+        file_page.addWidget(bottom)
+        file_page.setStretchFactor(0, 2)
+        file_page.setStretchFactor(1, 3)
         self.strings_table.setWordWrap(True)
 
         self.tree_view = OutlineView()
@@ -508,6 +588,7 @@ class Viewer(QMainWindow):
             'strings': ([], self.strings_table),
             'images': ([self.sel_box, self.char_box, self.split_box], self.table),
             'cursors': ([self.hotspot_box, QLabel('   '), self.load_label], self.cursors_table),
+            'file': ([], file_page),
         }
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
@@ -667,6 +748,7 @@ class Viewer(QMainWindow):
                 return
             self.resource, self.rsc_path = res, Path(rsc_path)
             self.cursors = mforms.find(res)
+            self.file_map = None                         # wird beim ersten Anzeigen berechnet
             self.names = self.def_path = self.def_warning = None
             self._dialog_cache.clear()
             if def_path is None:
@@ -706,7 +788,8 @@ class Viewer(QMainWindow):
                 'dialogs': (self.dialogs_table, lambda r: self._fill_drawings(
                     self.dialogs_table, others, 'dialogs', no_dialogs)),
                 'strings': (self.strings_table, self._fill_strings),
-                'cursors': (self.cursors_table, self._fill_cursors)}
+                'cursors': (self.cursors_table, self._fill_cursors),
+                'file': (self.map_table, self._fill_file)}
         self.setUpdatesEnabled(False)
         try:
             for key in tabs or TABS:
@@ -1053,6 +1136,85 @@ class Viewer(QMainWindow):
         t.resizeColumnsToContents()
         t.resizeRowsToContents()
         t.fit_columns()
+
+    def _fill_file(self, res: rsc.Resource):
+        """Reiter „Datei“: Kopffelder und Belegungsplan."""
+        if self.file_map is None:
+            try:
+                self.file_map = filemap.build(res, self.rsc_path.read_bytes())
+            except OSError as e:
+                self.file_legend.setText(f'Datei nicht lesbar: {e}')
+                return
+        fm = self.file_map
+        mono = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+
+        def cell(text: str, fixed: bool = False, right: bool = False, tip: str = '') -> QTableWidgetItem:
+            it = QTableWidgetItem(text)
+            if fixed:
+                it.setFont(mono)
+            if right:
+                it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            if tip:
+                it.setToolTip(tip)
+            return it
+
+        # Kopf, dazu das Langwort-Feld der Erweiterung
+        ht = self.header_table
+        rows = fm.header + fm.extension
+        ht.setRowCount(len(rows))
+        for row, f in enumerate(rows):
+            counts = f.name.startswith('rsh_n')
+            if f.name == 'rsh_vrsn':
+                value = f'0x{f.value:04X}'
+            elif counts or f.name == 'rsh_rssize':
+                value = num(f.value)
+            else:
+                value = f'0x{f.value:04X} = {num(f.value)}' if f.value else '0'
+            for c, it in enumerate((cell(f.name), cell(f'0x{f.offset:04X}', True), cell(value, True),
+                                    cell(f.meaning))):
+                ht.setItem(row, c, it)
+        ht.resizeColumnsToContents()
+        ht.fit_columns()
+
+        # Legende mit Summen
+        parts = []
+        for cat, (name, color) in filemap.CATEGORIES.items():
+            total = fm.total(cat)
+            if total:
+                parts.append(f'<span style="color:#{color:06X}">■</span> {name} {num(total)}')
+        self.file_legend.setText(f'{num(fm.size)} Byte: ' + ' · '.join(parts))
+        self.file_bar.set_map(fm)
+
+        # Bereiche
+        t = self.map_table
+        t.setRowCount(len(fm.regions))
+        for row, reg in enumerate(fm.regions):
+            if len(reg.labels) <= 4:
+                detail = ', '.join(reg.labels)
+            else:
+                detail = f'{num(len(reg.labels))} Einträge: {reg.labels[0]} … {reg.labels[-1]}'
+            if reg.note:
+                detail = f'{detail} · {reg.note}' if detail else reg.note
+            tip = '\n'.join(reg.labels[:40]) + (f'\n… und {len(reg.labels) - 40} weitere' if len(reg.labels) > 40 else '')
+            swatch = QPixmap(12, 12)
+            swatch.fill(QColor(f'#{filemap.CATEGORIES[reg.cat][1]:06X}'))
+            kind = cell(reg.name)
+            kind.setIcon(QIcon(swatch))
+            if reg.cat == 'unused':
+                kind.setForeground(QColor('#c00000'))
+            for c, it in enumerate((cell(f'0x{reg.start:04X}', True), cell(f'0x{reg.end - 1:04X}', True),
+                                    cell(num(reg.size), right=True), kind, cell(detail, tip=tip))):
+                t.setItem(row, c, it)
+        t.resizeColumnsToContents()
+        t.fit_columns()
+
+    def _show_region(self, reg: filemap.Region):
+        """Klick in den Balken: Bereich in der Tabelle zeigen."""
+        if self.file_map is None:
+            return
+        row = self.file_map.regions.index(reg)
+        self.map_table.selectRow(row)
+        self.map_table.scrollToItem(self.map_table.item(row, 0), QAbstractItemView.ScrollHint.PositionAtCenter)
 
     def _hotspot_overlay(self, hot: tuple[int, int]):
         """Rahmen innen um das Hotspot-Pixel, solange „Hotspot zeigen“ an ist."""

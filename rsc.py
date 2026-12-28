@@ -115,6 +115,7 @@ class Item:
     tree: int | None = None
     obj: int | None = None       # Objektnummer innerhalb des Baums
     offset: int | None = None    # Dateioffset des Bildblocks
+    end: int | None = None       # Ende des Blocks in der Datei (Farb-Icons: samt allen Daten)
     cicon_index: int | None = None
     w: int = 0
     h: int = 0
@@ -467,7 +468,7 @@ def _parse_cicons(r: Reader, h: dict[str, int], warnings: list[str]) -> list[dic
             else:
                 variants[planes] = v
 
-        icons.append(dict(kind='cicon', offset=start, cicon_index=i, text=text, text_raw=text_raw,
+        icons.append(dict(kind='cicon', offset=start, end=p, cicon_index=i, text=text, text_raw=text_raw,
                           variants=variants, **_icon_attrs(ib)))
     return icons
 
