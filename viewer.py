@@ -20,7 +20,7 @@ Jedes Bild lässt sich über die rechte Maustaste als PNG speichern oder kopiere
 „Alle exportieren…“ speichert alle Bilder des gewählten Reiters auf einmal.
 
 Eine gleichnamige Namensdatei neben der RSC wird automatisch mitgeladen, gesucht
-wie von EmuTOS' erd in der Reihenfolge HRD, DEF, RSD, DFN.
+wie von EmuTOS' erd in der Reihenfolge HRD, DEF, RSD, DFN, danach RSO (ORCS) und RSM (ResourceMaster).
 Der zuletzt gewählte Reiter und alle Einstellungen bleiben über den Neustart erhalten.
 Dateien lassen sich auch per Drag & Drop ins Fenster ziehen.
 """
@@ -611,7 +611,7 @@ class Viewer(QMainWindow):
         self.tab_changed(self.tabs.currentIndex())
 
         empty = QLabel('RSC-Datei hierher ziehen oder mit Strg+O öffnen\n\n'
-                       'Eine gleichnamige Namensdatei (HRD, DEF, RSD oder DFN) wird mitgeladen;\n'
+                       'Eine gleichnamige Namensdatei (HRD, DEF, RSD, DFN, RSO oder RSM) wird mitgeladen;\n'
                        'dann erscheinen die Namen.')
         empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty.setEnabled(False)
@@ -734,7 +734,7 @@ class Viewer(QMainWindow):
         start = self.settings.value('lastDir', str(Path.home()))
         paths, _ = QFileDialog.getOpenFileNames(
             self, 'Resource-Datei öffnen', start,
-            'GEM-Resource (*.rsc *.RSC *.hrd *.HRD *.def *.DEF *.rsd *.RSD *.dfn *.DFN);;'
+            'GEM-Resource (*.rsc *.RSC *.hrd *.HRD *.def *.DEF *.rsd *.RSD *.dfn *.DFN *.rso *.RSO *.rsm *.RSM);;'
             'Alle Dateien (*)')
         if paths:
             self.load(paths)
@@ -1347,6 +1347,8 @@ class Viewer(QMainWindow):
         w = list(self.resource.warnings) if self.resource else []
         if self.def_warning:
             w.append(self.def_warning)
+        if self.names:
+            w.extend(self.names.warnings)
         return w
 
     def show_warnings(self, _link: str = ''):

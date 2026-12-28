@@ -5,7 +5,7 @@ Parser für GEM-Resource-Dateien (*.RSC)
 - Bilder aus G_IMAGE (BITBLK), G_ICON (ICONBLK) und G_CICON (CICONBLK)
 - Farb-Icon-Erweiterung (rsh_vrsn & 4), Aufbau wie in EmuTOS aes/gemrslib.c
 - freie Bilder (rsh_frimg) und nicht referenzierte Bildblöcke
-- Namen aus der zugehörigen *.DEF-Datei (optional)
+- Namen aus der zugehörigen Namensdatei (HRD, DEF, RSD, DFN, RSO, RSM; optional)
 
 Alle Bitmaps liegen im Standardformat vor: Ebene für Ebene, Zeile für Zeile,
 höchstwertiges Bit = linkes Pixel.
@@ -239,6 +239,7 @@ class DefNames:
     strings: dict[int, str] = field(default_factory=dict)     # freie Strings und Alerts
     images: dict[int, str] = field(default_factory=dict)      # freie Bilder
     tree_types: dict[int, int] = field(default_factory=dict)  # DEF_MENU, DEF_DIALOG …
+    warnings: list[str] = field(default_factory=list)         # Auffälligkeiten beim Lesen
 
 
 # --------------------------------------------------------------------------- Lesen
@@ -689,8 +690,8 @@ def parse(data: bytes) -> Resource:
 DEF_UNKNOWN, DEF_PANEL, DEF_MENU, DEF_DIALOG, DEF_ALERT, DEF_STRING, DEF_IMAGE = range(7)
 
 
-NAME_SUFFIXES = ('.hrd', '.def', '.rsd', '.dfn')     # Namensdateien, gesucht in dieser Reihenfolge (wie erd)
-DEF_IMAGE_ALT = 7          # in vielen DEF-Dateien (z. B. EMUCURS) ebenfalls „freies Bild“; erd kennt ihn nicht
+NAME_SUFFIXES = ('.hrd', '.def', '.rsd', '.dfn', '.rso', '.rsm')   # Namensdateien, gesucht in dieser Reihenfolge
+DEF_IMAGE_ALT = 7          # „Mauszeiger“ (RT_MOUSE bei ORCS), ein freies Bild; erd kennt ihn nicht
 
 
 def parse_def(data: bytes, what: str = 'DEF') -> DefNames:
@@ -701,7 +702,7 @@ def parse_def(data: bytes, what: str = 'DEF') -> DefNames:
     Art 0 = Baum oder freies Element, je nach Typ:
       0 unbekannt, 1 Panel, 2 Menü, 3 Dialog (Index = Baumnummer),
       4 Alert, 5 freier String (Index in rsh_frstr), 6 freies Bild (Index in rsh_frimg);
-      7 kommt in manchen Dateien ebenfalls für freie Bilder vor.
+      7 Mauszeiger, ebenfalls ein freies Bild (so schreibt es ORCS, RT_MOUSE).
     Manche RCS (z. B. das von EmuTOS) lassen die letzten 2 Byte des letzten Eintrags weg;
     erd liest die Einträge deshalb ab Offset 0 mit 4 Byte Vorspann (EmuTOS tools/erd.c, load_def).
     """
@@ -803,8 +804,131 @@ def parse_hrd(data: bytes) -> DefNames:
     return names
 
 
+RSO_MAGIC = 0x52534F48      # „RSOH“
+RSO_ENDMARK = 0xFFFF
+RT_BUBBLEMORE = 8          # BubbleGEM-Sammlungen in RSO-Dateien: Aufbau nicht bekannt
+
+
+def parse_rso(data: bytes) -> DefNames:
+    """
+    *.RSO von ORCS (Thorsten Otto), Aufbau nach rscview src/fileio.c (rso_load), Big-Endian:
+      Kopf: Magic „RSOH“ · Langwort Kopfgröße · Wort Version … (Version 1: 262 Byte)
+      Kommentare der Datei
+      je Eintrag: Wort Index · Wort Art · Name · Kommentare;
+                  bei Bäumen (Art 0–3) danach je Objekt: Wort Objekt · Name · Kommentare,
+                  Ende mit 0xFFFF
+      Ende mit 0xFFFF; danach folgen BubbleGEM-Hilfetexte (hier nicht gelesen)
+    Namen: Längenbyte und Text; Kommentare: solche Zeilen bis zur Länge 0.
+    Die Arten zählen wie in DEF: 0 unbekannt, 1 frei, 2 Menü, 3 Dialog, 4 Alert,
+    5 freier String, 6 freies Bild, 7 Mauszeiger (freies Bild).
+    """
+    r = Reader(data, little=False)
+    if r.len < 10 or r.l(0) != RSO_MAGIC:
+        raise RscError('RSO-Datei: Kennung „RSOH“ fehlt')
+    version = r.w(8)
+    pos = 262 if version == 1 else r.l(4)
+    names = DefNames({}, {})
+
+    def text() -> str:
+        nonlocal pos
+        n = r.b(pos)
+        r.check(pos + 1, n)
+        value = atari_decode(data[pos + 1:pos + 1 + n])
+        pos += 1 + n
+        return value
+
+    def skip_comments():
+        nonlocal pos
+        while True:
+            n = r.b(pos)
+            pos += 1 + n
+            if n == 0:
+                return
+
+    def word() -> int:
+        nonlocal pos
+        v = r.w(pos)
+        pos += 2
+        return v
+
+    try:
+        skip_comments()
+        while (index := word()) != RSO_ENDMARK:
+            kind = word()
+            name = text()
+            skip_comments()
+            if kind <= DEF_DIALOG:
+                if name:
+                    names.trees[index] = name
+                    names.tree_types[index] = kind
+                while (obj := word()) != RSO_ENDMARK:
+                    oname = text()
+                    skip_comments()
+                    if oname:
+                        names.objects[(index, obj)] = oname
+            elif kind in (DEF_ALERT, DEF_STRING):
+                if name:
+                    names.strings[index] = name
+            elif kind in (DEF_IMAGE, DEF_IMAGE_ALT):
+                if name:
+                    names.images[index] = name
+            else:
+                names.warnings.append(f'RSO-Datei: Einträge der Art {kind}'
+                                      + (' (BubbleGEM)' if kind >= RT_BUBBLEMORE else '')
+                                      + ' sind nicht bekannt; der Rest wurde nicht gelesen')
+                break
+    except RscError:
+        names.warnings.append('RSO-Datei endet vorzeitig; gelesen wurde, was vollständig war')
+    return names
+
+
+RSM_KINDS = {1: DEF_MENU, 2: DEF_DIALOG}     # Baumart in #T-Zeilen von ResourceMaster
+
+
+def parse_rsm(data: bytes) -> DefNames:
+    """
+    *.RSM von ResourceMaster: Textdatei, erste Zeile „ResourceMaster v3.x“, dann Zeilen
+    „#Kennbuchstabe Feld@Feld@…“. Ausgewertet werden (erschlossen aus vorhandenen Dateien,
+    eine Beschreibung des Formats liegt nicht vor):
+      #T Baum@Art@Name@…@Objektanzahl@…   Art 1 Menü, 2 Dialog
+      #O Objekt@Objekttyp@Name@…          Objekt im zuletzt genannten Baum
+    Andere Zeilen (Kopf, Namensregeln, Prüfsumme) und mögliche Einträge für freie
+    Strings oder Bilder werden übergangen.
+    """
+    lines = data.replace(b'\r', b'').split(b'\n')
+    if not lines or not lines[0].startswith(b'ResourceMaster'):
+        raise RscError('RSM-Datei: erste Zeile „ResourceMaster …“ fehlt')
+    names = DefNames({}, {})
+    tree = None
+    unknown: set[str] = set()
+    for line in lines[1:]:
+        if not line.startswith(b'#') or len(line) < 3:
+            continue
+        tag, fields = line[1:2].decode('latin-1'), line[3:].split(b'@')
+        try:
+            if tag == 'T':
+                tree = int(fields[0])
+                name = atari_decode(fields[2])
+                if name:
+                    names.trees[tree] = name
+                    kind = RSM_KINDS.get(int(fields[1]))
+                    if kind is not None:
+                        names.tree_types[tree] = kind
+            elif tag == 'O' and tree is not None:
+                name = atari_decode(fields[2])
+                if name:
+                    names.objects[(tree, int(fields[0]))] = name
+            elif tag not in 'CNRMcF':
+                unknown.add(tag)
+        except (ValueError, IndexError):
+            names.warnings.append(f'RSM-Datei: Zeile nicht lesbar: {atari_decode(line[:40])}')
+    if unknown:
+        names.warnings.append(f'RSM-Datei: Zeilen der Art {", ".join(sorted(unknown))} nicht ausgewertet')
+    return names
+
+
 def parse_names(path: str | Path) -> DefNames:
-    """Namensdatei nach ihrer Endung lesen: HRD, DEF, RSD oder DFN."""
+    """Namensdatei nach ihrer Endung lesen: HRD, DEF, RSD, DFN, RSO oder RSM."""
     p = Path(path)
     data = p.read_bytes()
     suffix = p.suffix.lower()
@@ -812,6 +936,10 @@ def parse_names(path: str | Path) -> DefNames:
         return parse_hrd(data)
     if suffix == '.dfn':
         return parse_dfn(data)
+    if suffix == '.rso':
+        return parse_rso(data)
+    if suffix == '.rsm':
+        return parse_rsm(data)
     return parse_def(data, 'RSD' if suffix == '.rsd' else 'DEF')
 
 
