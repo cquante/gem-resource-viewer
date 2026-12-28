@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Christian Quante
 """
 Englische Fassung der Oberflächentexte: deutscher Text (Schlüssel) → englischer Text.
 Platzhalter in geschweiften Klammern bleiben gleich; ein Zusatz hinter „|“ im Schlüssel

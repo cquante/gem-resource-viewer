@@ -116,3 +116,16 @@ Fenster, und die Einstellungen des Viewers bleiben unberührt.
   stammen von dort.
 - [rscview](https://github.com/th-otto/rscview) von Thorsten Otto: Gegentest für die
   Darstellung und Quelle für das RSO-Format von ORCS.
+
+## Lizenz
+
+Copyright (C) 2026 Christian Quante
+
+Dieses Programm ist freie Software. Es darf unter den Bedingungen der GNU General Public
+License, wie von der Free Software Foundation veröffentlicht, weitergegeben und
+verändert werden, entweder gemäß Version 2 der Lizenz oder (nach Wahl) jeder späteren
+Version. Der Lizenztext steht in [LICENSE](LICENSE).
+
+Die Systemschriften, Paletten und Alert-Symbole in `src/fonts.py`, `src/palettes.py` und
+`src/alerticons.py` stammen aus EmuTOS, Copyright (C) 2001–2022 The EmuTOS development
+team, das unter derselben Lizenz steht.

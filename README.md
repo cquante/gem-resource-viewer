@@ -118,3 +118,15 @@ keys) are written in German.
   icons come from there.
 - [rscview](https://github.com/th-otto/rscview) by Thorsten Otto: cross-check for the
   drawing and the source for the RSO format of ORCS.
+
+## License
+
+Copyright (C) 2026 Christian Quante
+
+This program is free software; you can redistribute it and/or modify it under the terms
+of the GNU General Public License as published by the Free Software Foundation; either
+version 2 of the License, or (at your option) any later version. See [LICENSE](LICENSE).
+
+The system fonts, palettes and alert icons in `src/fonts.py`, `src/palettes.py` and
+`src/alerticons.py` are taken from EmuTOS, Copyright (C) 2001–2022 The EmuTOS
+development team, which is distributed under the same license.

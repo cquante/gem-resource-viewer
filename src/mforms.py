@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Christian Quante
 """
 Mauszeiger (MFORM) in einer Resource, wie EmuTOS sie verwendet.
 

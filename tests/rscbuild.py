@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Christian Quante
 """
 Kleiner RSC-Erzeuger für die Tests: baut Resource-Dateien aus einer Beschreibung,
 im Atari-Format (Big-Endian), im PC-GEM-Format (Little-Endian) und im großen Format

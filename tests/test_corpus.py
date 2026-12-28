@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Christian Quante
 """
 Echte RSC-Dateien, nur mit  python3 tests/run.py --corpus VERZEICHNIS[:VERZEICHNIS…]
 

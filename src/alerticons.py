@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Christian Quante
+# Alert-Symbole aus EmuTOS (aes/gem.rsc): Copyright (C) 2001-2022 The EmuTOS development team
 """
 Die drei Alert-Symbole aus EmuTOS aes/gem.rsc (freie Bilder NOTEBB, QUESTBB,
 STOPBB), je 32×32 Pixel, 4 Byte pro Zeile. form_alert zeichnet sie in BLACK.

@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later
+     Copyright (C) 2026 Christian Quante -->
 <!-- Programm-Icon des GEM-RSC-Anzeigers: GEM-Fenster auf dem grünen EmuTOS-Desktop,
      darin ein Objektbaum, ein Farb-Icon (Diskette) und ein DEFAULT-Knopf -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">

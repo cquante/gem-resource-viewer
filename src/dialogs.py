@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Christian Quante
 """
 Objektbäume als Bild: aus dem Baum des Parsers Zeichenbäume in Pixeln bauen
 (wie rs_obfix) und mit objdraw zeichnen.

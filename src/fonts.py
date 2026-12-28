@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Christian Quante
+# Schriftdaten aus EmuTOS (bios/fnt_st_*.c): Copyright (C) 2001-2021 The EmuTOS development team
 """
 Systemschriften aus dem EmuTOS-Quelltext (bios/fnt_st_6x6.c, fnt_st_8x8.c,
 fnt_st_8x16.c), Atari-ST-Zeichensatz.

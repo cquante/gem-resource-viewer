@@ -1,3 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Christian Quante
+# Palettendaten aus EmuTOS (bios/screen.c, bios/videl.c, vdi/vdi_col.c):
+#   Copyright (C) 2001-2022 The EmuTOS development team
 """
 Standardpaletten aus dem EmuTOS-Quelltext (bios/screen.c, bios/videl.c),
 umgerechnet nach 0xRRGGBB.

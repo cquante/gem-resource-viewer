@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Christian Quante
 """
 Fuzz-Test: veränderte Dateien dürfen nur RscError auslösen, nie eine andere Ausnahme;
 was sich lesen lässt, muss sich aufteilen, auf Mauszeiger prüfen und zeichnen lassen.

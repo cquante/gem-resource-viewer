@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Christian Quante
 """Oberfläche (viewer.py) im Offscreen-Modus: Laden, Reiter, Namen, Export, Einstellungen."""
 
 import os

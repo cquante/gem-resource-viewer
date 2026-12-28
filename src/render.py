@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Christian Quante
 """
 Pixelberechnung für die Anzeige, unabhängig von der Oberfläche.
 

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Christian Quante
 """
 Objekte zeichnen wie das AES – Übertragung von EmuTOS aes/gemoblib.c (just_draw,
 add_3d_effect, draw_3d_outline, ob_format), aes/gemgraf.c (gr_box, gr_rect,

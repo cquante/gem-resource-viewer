@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Christian Quante
 """
 Aufbau einer RSC-Datei: Kopffelder mit Bedeutung und ein Belegungsplan, der
 jedem Byte zuordnet, wofür es da ist – oder zeigt, dass nichts darauf verweist.

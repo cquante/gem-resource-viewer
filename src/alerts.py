@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Christian Quante
 """
 Alerts: zerlegen und als Alertbox zeichnen wie form_alert() in EmuTOS
 (aes/gemfmalt.c: fm_strbrk, fm_parse, fm_build, fm_alert).

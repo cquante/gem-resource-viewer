@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Christian Quante
 #
 # Richtet den GEM-RSC-Anzeiger für den angemeldeten Benutzer ein (KDE und andere
 # XDG-Desktops), ohne Root-Rechte und ohne Dateien zu kopieren: alles verweist auf
