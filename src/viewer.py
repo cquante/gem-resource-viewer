@@ -13,7 +13,7 @@ Zeigt den Inhalt einer GEM-Resource-Datei:
              waagerecht nach Anzahl der Bitebenen
   - Mauszeiger: Zeigerdateien wie EMUCURS.RSC, gezeichnet wie vom VDI, mit Hotspot
 
-Aufruf:  python3 viewer.py [DATEI.RSC] [NAMENSDATEI]
+Aufruf:  python3 src/viewer.py [DATEI.RSC] [NAMENSDATEI]
 Einrichten im Startmenü mit .rsc-Zuordnung (KDE u. a.):  ./install.sh   (--uninstall entfernt es)
 
 Jedes Bild lässt sich über die rechte Maustaste als PNG speichern oder kopieren;

@@ -22,7 +22,8 @@ APP_ID=gem-resource-viewer
 APP_NAME='GEM-RSC-Anzeiger'
 OWN_MIME=application/x-gem-rsc
 
-SRC_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+VIEWER=$ROOT_DIR/src/viewer.py
 DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
 CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}
 BIN_DIR=$HOME/.local/bin
@@ -97,7 +98,7 @@ uninstall() {
         rm -f "$MIME_PACKAGE"
     fi
     refresh
-    say "Fertig. Das Programmverzeichnis $SRC_DIR bleibt unverändert."
+    say "Fertig. Das Programmverzeichnis $ROOT_DIR bleibt unverändert."
 }
 
 install() {
@@ -118,8 +119,8 @@ install() {
         say "  Arch:                  sudo pacman -S python-pyqt6"
         exit 1
     fi
-    if [ ! -f "$SRC_DIR/viewer.py" ]; then
-        say "Fehler: viewer.py nicht gefunden in $SRC_DIR"
+    if [ ! -f "$VIEWER" ]; then
+        say "Fehler: $VIEWER nicht gefunden"
         exit 1
     fi
     if ! have xdg-mime; then
@@ -127,14 +128,14 @@ install() {
         exit 1
     fi
 
-    say "Richte $APP_NAME ein aus $SRC_DIR"
+    say "Richte $APP_NAME ein aus $ROOT_DIR"
 
     # Startbefehl
     mkdir -p "$BIN_DIR"
     cat > "$LAUNCHER" <<EOF
 #!/bin/sh
-# Startet den $APP_NAME (angelegt von $SRC_DIR/install.sh)
-exec "$python" "$SRC_DIR/viewer.py" "\$@"
+# Startet den $APP_NAME (angelegt von $ROOT_DIR/install.sh)
+exec "$python" "$VIEWER" "\$@"
 EOF
     chmod +x "$LAUNCHER"
     say "  Startbefehl:    $LAUNCHER"
@@ -162,7 +163,7 @@ EOF
         say "  MIME-Typ:       $mime (schon vorhanden)"
     fi
 
-    # Desktop-Datei; der Name passt zu app.setDesktopFileName() in viewer.py
+    # Desktop-Datei; der Name passt zu app.setDesktopFileName() in src/viewer.py
     mkdir -p "$(dirname "$DESKTOP_FILE")"
     cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
@@ -171,7 +172,7 @@ Name=$APP_NAME
 GenericName=Resource-Anzeiger
 Comment=GEM-Resource-Dateien (Atari, EmuTOS) anzeigen: Bäume, Dialoge, Menüs, Icons, Mauszeiger
 Exec="$LAUNCHER" %F
-Path=$SRC_DIR
+Path=$ROOT_DIR
 Icon=image-x-generic
 Terminal=false
 Categories=Graphics;Viewer;
