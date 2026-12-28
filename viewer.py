@@ -1435,6 +1435,12 @@ class Viewer(QMainWindow):
         box.setText(f'{plural(len(views), "Bild", "Bilder")} aus dem Reiter „{title}“ als PNG speichern.')
         box.setInformativeText('Originalgröße: ein Pixel je Bildschirmpixel, durchsichtig, wo nichts gezeichnet ist.\n'
                                'Wie angezeigt: mit Zoom, Pixelform, Hintergrund und Hotspot.')
+        subdir = f'{self.rsc_path.stem}_{title}'
+        new_dir = QCheckBox(f'In neues Unterverzeichnis „{subdir}“ speichern')
+        new_dir.setToolTip('Im gewählten Verzeichnis einen neuen Ordner anlegen; gibt es den Namen\n'
+                           'schon, wird der nächste freie genommen (…_2, …_3).')
+        new_dir.setChecked(self.settings.value('exportNewDir', True, type=bool))
+        box.setCheckBox(new_dir)
         original = box.addButton('Originalgröße', QMessageBox.ButtonRole.AcceptRole)
         shown = box.addButton('Wie angezeigt', QMessageBox.ButtonRole.AcceptRole)
         box.addButton(QMessageBox.StandardButton.Cancel)
@@ -1442,10 +1448,33 @@ class Viewer(QMainWindow):
         if box.clickedButton() not in (original, shown):
             return
         as_shown = box.clickedButton() is shown
+        self.settings.setValue('exportNewDir', new_dir.isChecked())
         start = self.settings.value('exportDir') or str(self.rsc_path.parent)
-        folder = QFileDialog.getExistingDirectory(self, 'Verzeichnis für die PNG-Dateien', start)
-        if folder:
-            self.export_views(views, Path(folder), as_shown, ask=True)
+        caption = (f'Verzeichnis, in dem „{subdir}“ angelegt wird' if new_dir.isChecked()
+                   else 'Verzeichnis für die PNG-Dateien')
+        folder = QFileDialog.getExistingDirectory(self, caption, start)
+        if not folder:
+            return
+        target = Path(folder)
+        if new_dir.isChecked():
+            target = self.free_dir(target, subdir)
+            try:
+                target.mkdir()
+            except OSError as e:
+                QMessageBox.warning(self, 'Alle exportieren', f'{target}\n\nVerzeichnis ließ sich nicht anlegen: {e}')
+                return
+        self.export_views(views, target, as_shown, ask=True)
+        self.settings.setValue('exportDir', folder)       # Elternverzeichnis vorschlagen, nicht den neuen Ordner
+
+    @staticmethod
+    def free_dir(parent: Path, name: str) -> Path:
+        """Erster freier Name: name, name_2, name_3 …"""
+        name = re.sub(r'[^\w.-]', '', re.sub(r'\s+', '-', name)) or 'export'
+        candidate, n = parent / name, 1
+        while candidate.exists():
+            n += 1
+            candidate = parent / f'{name}_{n}'
+        return candidate
 
     def export_views(self, views: list[BitmapView], folder: Path, as_shown: bool, ask: bool = False) -> int:
         """Bilder als PNG nach `folder` schreiben; liefert die Anzahl geschriebener Dateien."""
