@@ -6,7 +6,8 @@ Zeigt den Inhalt einer GEM-Resource-Datei:
   - Bilder:  senkrecht nach Bäumen gruppiert in Objektreihenfolge,
              waagerecht nach Anzahl der Bitebenen
   - Bäume:   alle Objektbäume als Gliederung mit Typ, Inhalt, Lage, Flags, Status
-  - Dialoge: alle Objektbäume gezeichnet wie vom AES
+  - Dialoge: alle Objektbäume gezeichnet wie vom AES; Menüs als Leiste mit
+             den Menükästen nebeneinander
   - Strings: alle freien Strings; Alerts zusätzlich als Alertbox
 
 Aufruf:  python3 viewer.py [DATEI.RSC] [DATEI.DEF]
@@ -747,6 +748,8 @@ class Viewer(QMainWindow):
             if lay is None:
                 lines.append(f'Fehler: {tree.error}' if tree.error else 'leer')
             else:
+                if lay.menu:
+                    lines.append(f'Leiste und {plural(lay.menu, "Menükasten", "Menükästen")}')
                 lines.append(f'{lay.w}×{lay.h} Pixel')
                 key = (tree.index, self.screen_key, self.threed)
                 view = BitmapView(None, zoom, self, f'Baum {tree.index}', zoom_y=zoom * mode.aspect,
@@ -792,7 +795,7 @@ class Viewer(QMainWindow):
     def _tree_kind(self, tree: rsc.Tree) -> str:
         if self.names and tree.index in self.names.tree_types:
             return TREE_KINDS.get(self.names.tree_types[tree.index], '')
-        if any(o.type == 32 for o in tree.objects):            # G_TITLE: Menüleiste
+        if dialogs.menu_parts(tree) is not None:              # Aufbau einer Menüleiste
             return 'Menü'
         return ''
 
