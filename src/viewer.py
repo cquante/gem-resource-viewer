@@ -10,7 +10,9 @@ Zeigt den Inhalt einer GEM-Resource-Datei:
   - Menüs:   die Menübäume als Leiste mit den Menükästen nebeneinander, wie vom AES;
              das Desk-Menü wahlweise wie nach menu_bar() ohne Accessories
   - Dialoge: alle übrigen Objektbäume gezeichnet wie vom AES, Farbtiefe wählbar
-  - Strings: alle freien Strings; Alerts zusätzlich als Alertbox
+  - Alerts:  die freien Strings im Aufbau eines Alerts, gezeichnet als Alertbox wie von form_alert(),
+             Farbtiefe wählbar
+  - Strings: alle übrigen freien Strings
   - Bilder:  senkrecht nach Bäumen gruppiert in Objektreihenfolge,
              waagerecht nach Anzahl der Bitebenen
   - Mauszeiger: Zeigerdateien wie EMUCURS.RSC, gezeichnet wie vom VDI, mit Hotspot
@@ -68,14 +70,14 @@ BACKGROUNDS = {
     'desktop': N_('Desktop-Raster'),
 }
 
-TABS = ('file', 'trees', 'menus', 'dialogs', 'strings', 'images', 'cursors')    # Reihenfolge der Reiter
+TABS = ('file', 'trees', 'menus', 'dialogs', 'alerts', 'strings', 'images', 'cursors')    # Reihenfolge der Reiter
 TAB_TITLES = {'trees': N_('Bäume|Reiter'), 'menus': N_('Menüs|Reiter'), 'dialogs': N_('Dialoge|Reiter'),
-              'strings': N_('Strings|Reiter'), 'images': N_('Bilder|Reiter'), 'cursors': N_('Mauszeiger|Reiter'),
-              'file': N_('Datei|Reiter')}
-DEFAULT_ZOOM = {'menus': 1, 'dialogs': 1, 'strings': 1, 'images': 3, 'cursors': 8}   # Reiter mit Grafik
+              'alerts': N_('Alerts|Reiter'), 'strings': N_('Strings|Reiter'), 'images': N_('Bilder|Reiter'),
+              'cursors': N_('Mauszeiger|Reiter'), 'file': N_('Datei|Reiter')}
+DEFAULT_ZOOM = {'menus': 1, 'dialogs': 1, 'alerts': 1, 'images': 3, 'cursors': 8}   # Reiter mit Grafik
 HOTSPOT_COLOR = QColor('#e00000')
-EXPORT_TABS = ('menus', 'dialogs', 'strings', 'images', 'cursors')     # Reiter mit Bildern
-DIALOG_PLANES = (1, 2, 4, 8)          # wählbare Farbtiefen für Menüs und Dialoge (2 bis 256 Farben)
+EXPORT_TABS = ('menus', 'dialogs', 'alerts', 'images', 'cursors')     # Reiter mit Bildern
+DIALOG_PLANES = (1, 2, 4, 8)          # wählbare Farbtiefen für Menüs, Dialoge und Alerts (2 bis 256 Farben)
 TREE_KINDS = {0: N_('unbekannt'), 1: N_('Panel'), 2: N_('Menü'), 3: N_('Dialog'), 5: N_('freier Baum')}
 TREE_COLUMNS = [N_('Objekt|Spalte'), N_('Typ'), N_('Inhalt'), N_('Position'), N_('Größe'), N_('Flags'), N_('Status'), 'ob_spec']
 SPLIT_PER_ROW = 5          # Teilbilder pro Zeile in der zerlegten Ansicht
@@ -341,8 +343,9 @@ class Viewer(QMainWindow):
         super().__init__()
         self.settings = QSettings('gem-resource-viewer', 'viewer')
         s = self.settings
-        old_zoom = s.value('zoom', DEFAULT_ZOOM['images'])          # Einstellung vor den Reitern
-        self.zooms = {k: max(1, min(12, int(s.value(f'zoom/{k}', old_zoom if k == 'images' else DEFAULT_ZOOM[k]))))
+        # Einstellungen älterer Fassungen: ein Zoom für alle Bilder, Alerts im Reiter „Strings“
+        old_zoom = {'images': s.value('zoom'), 'alerts': s.value('zoom/strings')}
+        self.zooms = {k: max(1, min(12, int(s.value(f'zoom/{k}', old_zoom.get(k) or DEFAULT_ZOOM[k]))))
                       for k in DEFAULT_ZOOM}
         self.palette_key = s.value('palette', 'falcon')
         if self.palette_key not in PALETTES:
@@ -394,6 +397,12 @@ class Viewer(QMainWindow):
     @property
     def screen_mode(self) -> objdraw.ScreenMode:
         return objdraw.SCREEN_MODES[self.screen_key]
+
+    @property
+    def drawing_mode(self) -> objdraw.ScreenMode:
+        """Für Menüs, Dialoge und Alerts: Schrift und Pixelform aus „Bildschirm“, Ebenen aus „Farbtiefe“."""
+        mode, planes = self.screen_mode, self.dialog_planes
+        return replace(mode, key=f'{mode.key}/{planes}', planes=planes)
 
     @property
     def current_tab(self) -> str:
@@ -457,10 +466,10 @@ class Viewer(QMainWindow):
         for key, mode in objdraw.SCREEN_MODES.items():
             self.screen_box.addItem(tr(mode.name), key)
         self.screen_box.setCurrentIndex(list(objdraw.SCREEN_MODES).index(self.screen_key))
-        self.screen_box.setToolTip(tr('Auflösung für Alerts und Mauszeiger: Farbanzahl, Systemschrift, Bildschirmbreite,\n'
-                                      'Pixelform.\n'
-                                      'Für Menüs und Dialoge zählen von hier Systemschrift, Bildschirmbreite und\n'
-                                      'Pixelform; ihre Farbtiefe wählt man in den Reitern „Menüs“ und „Dialoge“.'))
+        self.screen_box.setToolTip(tr('Auflösung für Mauszeiger: Farbanzahl und Pixelform.\n'
+                                      'Für Menüs, Dialoge und Alerts zählen von hier Systemschrift, Bildschirmbreite\n'
+                                      'und Pixelform; ihre Farbtiefe wählt man in den Reitern „Menüs“, „Dialoge“\n'
+                                      'und „Alerts“.'))
         self.screen_box.currentIndexChanged.connect(self.set_screen)
         tb2.addWidget(self.screen_box)
         tb2.addSeparator()
@@ -503,7 +512,8 @@ class Viewer(QMainWindow):
         self.table = make_table([tr('Objekt|Spalte')])
         self.menus_table = make_table([tr('Baum|Spalte'), tr('Darstellung')])
         self.dialogs_table = make_table([tr('Baum|Spalte'), tr('Darstellung')])
-        self.strings_table = make_table([tr('Nr.'), tr('Inhalt'), tr('Alertbox')])
+        self.alerts_table = make_table([tr('Nr.'), tr('Inhalt'), tr('Alertbox')])
+        self.strings_table = make_table([tr('Nr.'), tr('Inhalt')])
         self.cursors_table = make_table([tr('Zeiger'), tr('Darstellung'), tr('Maske'), tr('Daten')])
         self.header_table = make_table([tr('Feld'), tr('Offset'), tr('Wert'), tr('Bedeutung')])
         self.map_table = make_table([tr('Von'), tr('Bis'), tr('Länge'), tr('Inhalt'), tr('Einzelheiten')])
@@ -532,7 +542,7 @@ class Viewer(QMainWindow):
         file_page.addWidget(bottom)
         file_page.setStretchFactor(0, 2)
         file_page.setStretchFactor(1, 3)
-        self.strings_table.setWordWrap(True)
+        self.alerts_table.setWordWrap(True)
 
         self.tree_view = OutlineView()
         self.tree_view.setColumnCount(len(TREE_COLUMNS))
@@ -550,11 +560,11 @@ class Viewer(QMainWindow):
             button.clicked.connect(slot)
             tree_buttons.append(button)
 
-        # Menüs und Dialoge teilen sich die Farbtiefe: zwei Auswahlfelder, ein Wert
+        # Menüs, Dialoge und Alerts teilen sich die Farbtiefe: drei Auswahlfelder, ein Wert
         self.depth_boxes = []
-        for _ in range(2):
+        for _ in range(3):
             box = QComboBox()
-            box.setToolTip(tr('Farbtiefe, in der Menüs und Dialoge gezeichnet werden. Schrift,\n'
+            box.setToolTip(tr('Farbtiefe, in der Menüs, Dialoge und Alerts gezeichnet werden. Schrift,\n'
                               'Bildschirmbreite und Pixelform kommen aus „Bildschirm“.'))
             for planes in DIALOG_PLANES:
                 box.addItem(plane_label(planes).replace('\n', ' · '), planes)
@@ -593,6 +603,7 @@ class Viewer(QMainWindow):
             'trees': (tree_buttons, self.tree_view),
             'menus': ([QLabel(tr('Farbtiefe') + ' '), self.depth_boxes[0], QLabel('   '), self.desk_box], self.menus_table),
             'dialogs': ([QLabel(tr('Farbtiefe') + ' '), self.depth_boxes[1]], self.dialogs_table),
+            'alerts': ([QLabel(tr('Farbtiefe') + ' '), self.depth_boxes[2]], self.alerts_table),
             'strings': ([], self.strings_table),
             'images': ([self.sel_box, self.char_box, self.split_box], self.table),
             'cursors': ([self.hotspot_box, QLabel('   '), self.load_label], self.cursors_table),
@@ -790,13 +801,16 @@ class Viewer(QMainWindow):
             no_dialogs = tr('Die Datei enthält keine Objektbäume.')
         else:
             no_dialogs = tr('Alle Bäume der Datei sind Menüs; sie stehen im Reiter „Menüs“.')
+        alert_strings = [s for s in res.strings if alerts.is_alert(s.raw)]
+        plain_strings = [s for s in res.strings if not alerts.is_alert(s.raw)]
         fill = {'images': (self.table, self._fill_images), 'trees': (self.tree_view, self._fill_trees),
                 'menus': (self.menus_table, lambda r: self._fill_drawings(
                     self.menus_table, menus, 'menus', tr('Die Datei enthält kein Menü: Kein Baum hat den Aufbau '
                                                          'einer Menüleiste, und die Namensdatei nennt keinen als Menü.'))),
                 'dialogs': (self.dialogs_table, lambda r: self._fill_drawings(
                     self.dialogs_table, others, 'dialogs', no_dialogs)),
-                'strings': (self.strings_table, self._fill_strings),
+                'alerts': (self.alerts_table, lambda r: self._fill_alerts(alert_strings)),
+                'strings': (self.strings_table, lambda r: self._fill_strings(plain_strings)),
                 'cursors': (self.cursors_table, self._fill_cursors),
                 'file': (self.map_table, self._fill_file)}
         self.setUpdatesEnabled(False)
@@ -810,7 +824,8 @@ class Viewer(QMainWindow):
             self.setUpdatesEnabled(True)
 
         counts = {'trees': len(res.trees), 'menus': len(menus), 'dialogs': len(others),
-                  'strings': len(res.strings), 'images': sum(len(g.items) for g in res.groups),
+                  'alerts': len(alert_strings), 'strings': len(plain_strings),
+                  'images': sum(len(g.items) for g in res.groups),
                   'cursors': len(self.cursors.valid) if self.cursors else 0}
         for key, n in counts.items():
             self.tabs.setTabText(TABS.index(key), f'{tr(TAB_TITLES[key])} ({n})')
@@ -887,52 +902,71 @@ class Viewer(QMainWindow):
         t.resizeRowsToContents()
         t.fit_columns()
 
-    def _fill_strings(self, res: rsc.Resource):
-        t = self.strings_table
+    def _string_title(self, s: rsc.FreeString) -> str:
+        """Nummer in der Tabelle der freien Strings, dazu der Name aus der Namensdatei."""
+        name = self.names.strings.get(s.index) if self.names else None
+        return f'{s.index}' + (f' · {name}' if name else '')
+
+    @staticmethod
+    def _set_string_cells(t: FitTable, row: int, s: rsc.FreeString, lines: list[str]):
+        """Spalten „Nr.“ und „Inhalt“ in den Reitern „Alerts“ und „Strings“."""
+        info = QTableWidgetItem('\n'.join(lines))
+        info.setTextAlignment(TOP_LEFT)
+        t.setItem(row, 0, info)
+        text = QTableWidgetItem(visible_text(s.raw))
+        text.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        text.setTextAlignment(TOP_LEFT)
+        text.setToolTip(tr('Offset {o}, {n} Byte', o=f'0x{s.offset:04X}', n=len(s.raw)))
+        t.setItem(row, 1, text)
+
+    def _fill_alerts(self, strings: list[rsc.FreeString]):
+        """Reiter „Alerts“: Alert-Strings und daneben die Alertbox, gezeichnet wie von form_alert()."""
+        t = self.alerts_table
+        t.clearSpans()
         t.setRowCount(0)                       # entfernt auch alte Zellen-Widgets
-        t.setRowCount(len(res.strings))
-        mono = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
-        mode = self.screen_mode
-        zoom = self.zooms['strings']
-
-        for row, s in enumerate(res.strings):
-            name = self.names.strings.get(s.index) if self.names else None
-            lines = [f'{s.index}' + (f' · {name}' if name else '')]
-            alert = None
-            if s.error:
-                lines.append(tr('Fehler: {text}', text=s.error))
-            elif alerts.is_alert(s.raw):
-                alert, img = alerts.render(s.raw, mode, self.pal, self.threed)
-                lines.append(f'Alert · {alert.icon_name}')
-                lines.append(f"{plural(len(alert.lines), 'Zeile', 'Zeilen')}, "
-                             f"{plural(len(alert.buttons), 'Knopf', 'Knöpfe')}")
-                lines.extend(f'⚠ {w}' for w in alert.warnings)
-            else:
-                lines.append(f"String · {plural(len(s.raw), 'Zeichen|1', 'Zeichen|n')}")
-
-            info = QTableWidgetItem('\n'.join(lines))
-            info.setTextAlignment(TOP_LEFT)
-            t.setItem(row, 0, info)
-            text = QTableWidgetItem(visible_text(s.raw))
-            text.setFont(mono)
-            text.setTextAlignment(TOP_LEFT)
-            text.setToolTip(tr('Offset {o}, {n} Byte', o=f'0x{s.offset:04X}', n=len(s.raw)))
-            t.setItem(row, 1, text)
-
-            if alert is not None:
-                box = QWidget()
-                lay = QVBoxLayout(box)
-                lay.setContentsMargins(8, 6, 8, 6)
-                lay.addWidget(BitmapView(img, zoom, self, f'String {lines[0]}', zoom_y=zoom * mode.aspect),
-                              alignment=TOP_LEFT)
-                lay.addStretch(1)
-                t.setCellWidget(row, 2, box)
+        mode = self.drawing_mode
+        t.setHorizontalHeaderLabels([tr('Nr.'), tr('Inhalt'),
+                                     tr('Alertbox') + ' · ' + plane_label(mode.planes).replace('\n', ' · ')])
+        if not strings:
+            self._note_row(t, tr('Die Datei enthält keine Alerts: Kein freier String hat den Aufbau '
+                                 '[Symbol][Zeilen][Knöpfe].'))
+            return
+        t.setRowCount(len(strings))
+        zoom = self.zooms['alerts']
+        for row, s in enumerate(strings):
+            title = self._string_title(s)
+            alert, img = alerts.render(s.raw, mode, self.pal, self.threed)
+            self._set_string_cells(t, row, s, [
+                title, f'Alert · {alert.icon_name}',
+                f"{plural(len(alert.lines), 'Zeile', 'Zeilen')}, {plural(len(alert.buttons), 'Knopf', 'Knöpfe')}",
+                *(f'⚠ {w}' for w in alert.warnings)])
+            t.setCellWidget(row, 2, self._cell(BitmapView(img, zoom, self, f'String {title}',
+                                                          zoom_y=zoom * mode.aspect, bg_planes=mode.planes)))
 
         t.resizeColumnToContents(0)
         t.setColumnWidth(1, 30 * t.fontMetrics().horizontalAdvance('M'))
         t.resizeColumnToContents(2)
         t.resizeRowsToContents()
         t.fit_columns()
+
+    def _fill_strings(self, strings: list[rsc.FreeString]):
+        """Reiter „Strings“: die freien Strings, die keine Alerts sind."""
+        t = self.strings_table
+        t.clearSpans()
+        t.setRowCount(0)
+        if not strings:
+            self._note_row(t, tr('Alle freien Strings der Datei sind Alerts; sie stehen im Reiter „Alerts“.')
+                           if self.resource.strings else tr('Die Datei enthält keine freien Strings.'))
+            return
+        t.setRowCount(len(strings))
+        for row, s in enumerate(strings):
+            self._set_string_cells(t, row, s, [
+                self._string_title(s),
+                tr('Fehler: {text}', text=s.error) if s.error
+                else f"String · {plural(len(s.raw), 'Zeichen|1', 'Zeichen|n')}"])
+        t.resizeColumnToContents(0)
+        t.fit_columns()
+        t.resizeRowsToContents()
 
     def _fill_trees(self, res: rsc.Resource):
         tv = self.tree_view
@@ -1035,8 +1069,7 @@ class Viewer(QMainWindow):
             self._note_row(t, empty)
             return
         t.setRowCount(len(trees))
-        mode = self.screen_mode
-        dmode = replace(mode, key=f'{mode.key}/{planes}', planes=planes)   # Schrift aus „Bildschirm“
+        mode, dmode = self.screen_mode, self.drawing_mode
         zoom = self.zooms[tab]
         for row, tree in enumerate(trees):
             lines = [tr('Baum {n}', n=tree.index)]
@@ -1410,7 +1443,7 @@ class Viewer(QMainWindow):
 
     def tab_views(self, tab: str) -> list[BitmapView]:
         """Alle Bilder eines Reiters in Tabellenreihenfolge (Zeile für Zeile, Spalte für Spalte)."""
-        table = {'menus': self.menus_table, 'dialogs': self.dialogs_table, 'strings': self.strings_table,
+        table = {'menus': self.menus_table, 'dialogs': self.dialogs_table, 'alerts': self.alerts_table,
                  'images': self.table, 'cursors': self.cursors_table}.get(tab)
         views: list[BitmapView] = []
         if table is None:
@@ -1566,22 +1599,22 @@ class Viewer(QMainWindow):
         self._repaint_views()
 
     def _repaint_views(self):
-        for t in (self.table, self.menus_table, self.dialogs_table, self.strings_table, self.cursors_table):
+        for t in (self.table, self.menus_table, self.dialogs_table, self.alerts_table, self.cursors_table):
             t.viewport().update()
 
     def set_screen(self, index: int):
         self.screen_key = self.screen_box.itemData(index)
         self.settings.setValue('screen', self.screen_key)
-        self.rebuild('strings', 'trees', 'menus', 'dialogs', 'cursors')
+        self.rebuild('alerts', 'trees', 'menus', 'dialogs', 'cursors')
 
     def set_dialog_planes(self, index: int):
         self.dialog_planes = DIALOG_PLANES[index]
         self.settings.setValue('dialogPlanes', self.dialog_planes)
-        for box in self.depth_boxes:           # beide Auswahlfelder gleich halten
+        for box in self.depth_boxes:           # alle Auswahlfelder gleich halten
             box.blockSignals(True)
             box.setCurrentIndex(index)
             box.blockSignals(False)
-        self.rebuild('menus', 'dialogs')
+        self.rebuild('menus', 'dialogs', 'alerts')
 
     def set_show_hotspot(self, on: bool):
         self.show_hotspot = on
@@ -1596,7 +1629,7 @@ class Viewer(QMainWindow):
     def set_threed(self, on: bool):
         self.threed = on
         self.settings.setValue('threed', on)
-        self.rebuild('strings', 'menus', 'dialogs')
+        self.rebuild('alerts', 'menus', 'dialogs')
 
     def set_selected(self, on: bool):
         self.selected = on

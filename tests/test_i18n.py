@@ -79,8 +79,8 @@ class EnglishViewerTest(unittest.TestCase):
                 w = viewer.Viewer()
                 w.load([str(f)])
                 texts = [w.tabs.tabText(i) for i in range(w.tabs.count())]
-                self.assertEqual(texts, ['File', 'Trees (2)', 'Menus (1)', 'Dialogs (1)', 'Strings (2)',
-                                         'Images (4)', 'Mouse cursors (0)'])
+                self.assertEqual(texts, ['File', 'Trees (2)', 'Menus (1)', 'Dialogs (1)', 'Alerts (1)',
+                                         'Strings (1)', 'Images (4)', 'Mouse cursors (0)'])
                 self.assertIn('2 trees', w.info.text())
                 self.assertIn('Tree 0', w.dialogs_table.item(0, 0).text())
                 cur = Path(d) / 'EMUCURS.RSC'

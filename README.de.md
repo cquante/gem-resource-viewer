@@ -20,14 +20,15 @@ Mauszeiger so, wie das AES von EmuTOS sie auf den Bildschirm bringt.
 | **Bäume** | alle Objektbäume als Gliederung mit Typ, Inhalt, Lage, Größe, Flags, Status und `ob_spec` |
 | **Menüs** | Menüleisten mit allen Menükästen nebeneinander; das Desk-Menü wahlweise so, wie `menu_bar()` es ohne Accessories einrichtet |
 | **Dialoge** | alle übrigen Bäume, gezeichnet wie von `objc_draw()`; Klick auf ein Objekt zeigt es in der Gliederung |
-| **Strings** | freie Strings; Alerts zusätzlich als Alertbox |
+| **Alerts** | freie Strings im Aufbau eines Alerts, gezeichnet als Alertbox wie von `form_alert()` |
+| **Strings** | alle übrigen freien Strings |
 | **Bilder** | Icons, Farb-Icons und Bitmaps nach Bäumen gruppiert, waagerecht nach Ebenenzahl; auf Wunsch ausgewählt, mit Laufwerksbuchstaben und mit den einzelnen Bitebenen |
 | **Mauszeiger** | Zeigerdateien wie `EMUCURS.RSC`, gezeichnet wie vom VDI, mit Hotspot und der Ladeprüfung von EmuTOS |
 
 Darstellung: Bildschirmart (ST-Hoch, -Mittel, -Niedrig, VGA mit 16 oder 256 Farben),
-3D-Objekte wie EmuTOS und TOS 4 oder klassisch, Farbtiefe für Menüs und Dialoge,
-Paletten von Falcon, TT und STE, Hintergrund bis hin zum Desktop-Raster in allen acht
-Mustern.
+3D-Objekte wie EmuTOS und TOS 4 oder klassisch, Farbtiefe für Menüs, Dialoge
+und Alerts, Paletten von Falcon, TT und STE, Hintergrund bis hin zum Desktop-Raster in
+allen acht Mustern.
 
 Gelesen werden das Atari-Format (Big-Endian), PC-GEM (Little-Endian), das große Format
 mit 32-Bit-Offsets (ORCS, ResourceMaster, Interface) und die Farb-Icon-Erweiterung.

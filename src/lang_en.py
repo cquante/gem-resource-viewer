@@ -25,6 +25,7 @@ EN = {
     'Bäume|Reiter': 'Trees',
     'Menüs|Reiter': 'Menus',
     'Dialoge|Reiter': 'Dialogs',
+    'Alerts|Reiter': 'Alerts',
     'Strings|Reiter': 'Strings',
     'Bilder|Reiter': 'Images',
     'Mauszeiger|Reiter': 'Mouse cursors',
@@ -96,12 +97,12 @@ EN = {
     'Alle Bilder des gewählten Reiters als PNG in ein Verzeichnis speichern':
         'Save all images of the current tab as PNG files in a folder',
     'Bildschirm': 'Screen',
-    'Auflösung für Alerts und Mauszeiger: Farbanzahl, Systemschrift, Bildschirmbreite,\nPixelform.\n'
-    'Für Menüs und Dialoge zählen von hier Systemschrift, Bildschirmbreite und\n'
-    'Pixelform; ihre Farbtiefe wählt man in den Reitern „Menüs“ und „Dialoge“.':
-        'Resolution for alerts and mouse cursors: number of colors, system font, screen width,\n'
-        'pixel shape.\nMenus and dialogs take the system font, screen width and pixel shape from here;\n'
-        'their color depth is chosen in the “Menus” and “Dialogs” tabs.',
+    'Auflösung für Mauszeiger: Farbanzahl und Pixelform.\n'
+    'Für Menüs, Dialoge und Alerts zählen von hier Systemschrift, Bildschirmbreite\n'
+    'und Pixelform; ihre Farbtiefe wählt man in den Reitern „Menüs“, „Dialoge“\nund „Alerts“.':
+        'Resolution for mouse cursors: number of colors and pixel shape.\n'
+        'Menus, dialogs and alerts take the system font, screen width and pixel shape from here;\n'
+        'their color depth is chosen in the “Menus”, “Dialogs” and “Alerts” tabs.',
     '3D-Objekte': '3D objects',
     '3D-Darstellung wie EmuTOS und TOS 4; aus = klassischer Stil von TOS 1 und 2':
         '3D look as in EmuTOS and TOS 4; off = classic style of TOS 1 and 2',
@@ -131,9 +132,9 @@ EN = {
     'Nur Bäume': 'Trees only',
     'Alle zuklappen': 'Collapse all',
     'Farbtiefe': 'Color depth',
-    'Farbtiefe, in der Menüs und Dialoge gezeichnet werden. Schrift,\n'
+    'Farbtiefe, in der Menüs, Dialoge und Alerts gezeichnet werden. Schrift,\n'
     'Bildschirmbreite und Pixelform kommen aus „Bildschirm“.':
-        'Color depth used to draw menus and dialogs. Font, screen width\nand pixel shape come from “Screen”.',
+        'Color depth used to draw menus, dialogs and alerts. Font, screen width\nand pixel shape come from “Screen”.',
     '1 Ebene\n2 Farben': '1 plane\n2 colors',
     '{p} Ebenen\n{n} Farben': '{p} planes\n{n} colors',
     '{p} Ebenen': '{p} planes',
@@ -203,6 +204,11 @@ EN = {
     'Zeile länger als {max} Zeichen (Grenze des Atari-TOS)': 'line longer than {max} characters (limit of Atari TOS)',
     'Knopftext länger als {max} Zeichen (Grenze des Atari-TOS)': 'button text longer than {max} characters (limit of Atari TOS)',
     'Offset {o}, {n} Byte': 'Offset {o}, {n} bytes',
+    'Die Datei enthält keine Alerts: Kein freier String hat den Aufbau [Symbol][Zeilen][Knöpfe].':
+        'The file contains no alerts: no free string has the structure [icon][lines][buttons].',
+    'Die Datei enthält keine freien Strings.': 'The file contains no free strings.',
+    'Alle freien Strings der Datei sind Alerts; sie stehen im Reiter „Alerts“.':
+        'All free strings of the file are alerts; they are shown in the “Alerts” tab.',
 
     # ------------------------------------------------------------------ Bilder
     'keine Bilder': 'no images',

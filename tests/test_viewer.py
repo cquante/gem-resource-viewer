@@ -58,8 +58,8 @@ class ViewerTest(unittest.TestCase):
         self.w.load([str(self.rsc)])
         self.assertEqual(viewer.TABS[0], 'file')
         texts = [self.w.tabs.tabText(i) for i in range(self.w.tabs.count())]
-        self.assertEqual(texts, ['Datei', 'Bäume (2)', 'Menüs (1)', 'Dialoge (1)', 'Strings (2)',
-                                 'Bilder (4)', 'Mauszeiger (0)'])
+        self.assertEqual(texts, ['Datei', 'Bäume (2)', 'Menüs (1)', 'Dialoge (1)', 'Alerts (1)',
+                                 'Strings (1)', 'Bilder (4)', 'Mauszeiger (0)'])
         self.assertIn('Namen aus test.def', self.w.info.text())
         self.assertIn('DIALOG', self.w.dialogs_table.item(0, 0).text())
         self.assertIn('MENU', self.w.menus_table.item(0, 0).text())
@@ -72,6 +72,63 @@ class ViewerTest(unittest.TestCase):
         fm = self.w.file_map
         self.assertEqual(self.w.map_table.rowCount(), len(fm.regions))
         self.assertEqual(self.w.header_table.rowCount(), len(fm.header) + len(fm.extension))
+
+    def test_alerts_getrennt_von_strings(self):
+        self.w.load([str(self.rsc)])
+        a, s = self.w.alerts_table, self.w.strings_table
+        self.assertEqual((a.rowCount(), s.rowCount()), (1, 1))
+        self.assertTrue(a.item(0, 1).text().startswith('[1][Achtung:'))
+        self.assertEqual(s.item(0, 1).text(), 'freier String')
+        self.assertTrue(s.item(0, 0).text().startswith('1'))        # Nummer aus der Datei, nicht die Zeile
+        self.assertEqual(len(self.w.tab_views('alerts')), 1)
+        self.assertEqual(self.w.tab_views('strings'), [])
+
+    def test_farbtiefe_der_alerts(self):
+        self.w.load([str(self.rsc)])
+        alert = self.w.depth_boxes[2]
+        before = self.w.dialog_planes
+        try:
+            seen = {}
+            for i, planes in enumerate(viewer.DIALOG_PLANES):
+                alert.setCurrentIndex(i)
+                self.assertEqual([b.currentIndex() for b in self.w.depth_boxes], [i] * 3)
+                view = self.w.tab_views('alerts')[0]
+                self.assertEqual(view.bg_planes, planes)
+                self.assertIn(viewer.plane_label(planes).split('\n')[1],
+                              self.w.alerts_table.horizontalHeaderItem(2).text())
+                seen[planes] = bytes(view.r.indexed[0]), tuple(view.r.indexed[2])
+                colors = {view.r.indexed[2][i] for i in view.r.indexed[0]}
+                self.assertEqual(len(colors) > 2, planes >= 4)      # grau (LWHITE) erst ab 16 Farben
+            self.w.depth_boxes[0].setCurrentIndex(0)                # Wahl im Reiter „Menüs“ gilt auch hier
+            self.assertEqual(alert.currentIndex(), 0)
+            view = self.w.tab_views('alerts')[0]
+            self.assertEqual((bytes(view.r.indexed[0]), tuple(view.r.indexed[2])), seen[1])
+        finally:
+            alert.setCurrentIndex(viewer.DIALOG_PLANES.index(before))
+
+    def test_alerts_oder_strings_fehlen(self):
+        for frstr, alert_note, string_note in (
+                ([], 'keine Alerts', 'keine freien Strings'),
+                ([b'nur Text'], 'keine Alerts', None),
+                ([b'[1][x][OK]'], None, 'Reiter „Alerts“')):
+            b = rscbuild.sample()
+            b.frstr = frstr
+            f = self.dir / 'LEER.RSC'
+            f.write_bytes(b.build())
+            self.w.load([str(f)])
+            for table, note in ((self.w.alerts_table, alert_note), (self.w.strings_table, string_note)):
+                self.assertEqual(table.rowCount(), 1)
+                if note:
+                    self.assertIn(note, table.item(0, 0).text())
+
+    def test_zoom_der_alerts_aus_alter_einstellung(self):
+        self.w.settings.setValue('zoom/strings', 3)
+        try:
+            w = viewer.Viewer()
+            self.assertEqual(w.zooms['alerts'], 3)
+            w.deleteLater()
+        finally:
+            self.w.settings.remove('zoom/strings')
 
     def test_desk_menue_schalter(self):
         self.w.load([str(self.rsc)])

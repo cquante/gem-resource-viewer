@@ -20,14 +20,15 @@ cursors exactly the way the AES of EmuTOS puts them on the screen.
 | **Trees** | all object trees as an outline with type, contents, position, size, flags, state and `ob_spec` |
 | **Menus** | menu bars with all their menu boxes side by side; the desk menu optionally the way `menu_bar()` sets it up without accessories |
 | **Dialogs** | all other trees, drawn as by `objc_draw()`; clicking an object shows it in the outline |
-| **Strings** | free strings; alerts also as an alert box |
+| **Alerts** | free strings with the structure of an alert, drawn as an alert box as by `form_alert()` |
+| **Strings** | all other free strings |
 | **Images** | icons, color icons and bitmaps grouped by tree, side by side by number of planes; optionally selected, with drive letters and with the individual bit planes |
 | **Mouse cursors** | cursor files such as `EMUCURS.RSC`, drawn as by the VDI, with hotspot and the loading checks of EmuTOS |
 
 Display options: screen mode (ST high, medium, low, VGA with 16 or 256 colors), 3D
-objects as in EmuTOS and TOS 4 or the classic look, color depth for menus and
-dialogs, Falcon, TT and STE palettes, and backgrounds up to the desktop pattern in all
-eight fill patterns.
+objects as in EmuTOS and TOS 4 or the classic look, color depth for menus,
+dialogs and alerts, Falcon, TT and STE palettes, and backgrounds up to the desktop
+pattern in all eight fill patterns.
 
 Supported: the Atari format (big-endian), PC GEM (little-endian), the large format with
 32-bit offsets (ORCS, ResourceMaster, Interface) and the color icon extension.
