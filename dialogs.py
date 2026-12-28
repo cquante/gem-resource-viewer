@@ -144,32 +144,62 @@ def layout(tree: Tree, mode: ScreenMode, names: DefNames | None = None,
 
 
 def _menu_layout(tree: Tree, mode: ScreenMode, names: DefNames | None) -> Layout:
+    """
+    Menüleiste aufgefächert: jeder Menükasten (menu_down) möglichst an seiner echten
+    Position, nur so weit nach rechts geschoben, dass er den vorigen nicht überdeckt;
+    sein Titel wandert mit und steht mit dem gleichen Versatz wie in der Datei über ihm.
+    Zuordnung wie menu_sub(): n-ter Titel unter THEACTIVE ↔ n-ter Kasten in THEMENUS.
+    """
     bar_o, menus_o, boxes_o = menu_parts(tree)
     root = _convert(tree.root, mode, names)
     menus = _convert(menus_o, mode, names)
 
-    # mn_bar: Leiste bis zum rechten Bildschirmrand, darunter eine Trennlinie
+    # mn_bar: die Leiste – die Titel werden unten einzeln mit ihren Kästen gesetzt
     pos = _convert(bar_o, mode, names)
     bx, by = root.x + pos.x, root.y + pos.y
     bar, boxes = _subtree(bar_o, mode, names, bx, by)
-    bar.w = mode.width - bar.x
-    boxes.extend(_extent(bar, bx, by))
+    active = bar.children[0]
+    titles = [c for c in active.children if c.type == G_TITLE]
+    active.children = [c for c in active.children if c.type != G_TITLE]
+    ax0, ay0 = bx + active.x, by + active.y              # Lage von THEACTIVE
     lay = Layout([(bar, bx, by)], menu=len(boxes_o))
-    hbox = mode.font.height + 3
-    lay.lines.append((0, hbox - 1, mode.width - 1, hbox - 1))
 
-    # menu_down: je Titel sein Kasten; nebeneinander, möglichst an der echten Position
     base_x, base_y = root.x + menus.x, root.y + menus.y
-    cursor = None
-    for o in boxes_o:
-        pos = _convert(o, mode, names)
-        ax, ay = base_x + pos.x, base_y + pos.y
-        if cursor is not None and ax < cursor:
-            ax = cursor
-        sub, ext = _subtree(o, mode, names, ax, ay)
-        lay.parts.append((sub, ax, ay))
-        boxes.extend(ext)
-        cursor = max(b[2] for b in ext) + MENU_GAP
+    box_cursor = title_cursor = None
+    right = bx + mode.width - bar.x                      # mindestens Bildschirmbreite
+    for i in range(max(len(titles), len(boxes_o))):
+        title = titles[i] if i < len(titles) else None
+        box_o = boxes_o[i] if i < len(boxes_o) else None
+        box_pos = _convert(box_o, mode, names) if box_o is not None else None
+        orig_box = base_x + box_pos.x if box_pos is not None else None
+        orig_title = ax0 + title.x if title is not None else None
+
+        # Verschiebung gegenüber der Datei: Kasten und Titel dürfen nichts überdecken
+        shift = 0
+        if box_pos is not None and box_cursor is not None:
+            shift = max(shift, box_cursor - orig_box)
+        if title is not None and title_cursor is not None:
+            shift = max(shift, title_cursor - orig_title)
+
+        if title is not None:
+            tx, ty = orig_title + shift, ay0 + title.y
+            lay.parts.append((title, tx, ty))
+            boxes.extend(_extent(title, tx, ty))
+            title_cursor = tx + title.w
+            right = max(right, title_cursor)
+        if box_o is not None:
+            x, y = orig_box + shift, base_y + box_pos.y
+            sub, ext = _subtree(box_o, mode, names, x, y)
+            lay.parts.append((sub, x, y))
+            boxes.extend(ext)
+            box_cursor = max(b[2] for b in ext) + MENU_GAP
+            right = max(right, x + sub.w)
+
+    # Leiste und Trennlinie über alles, was verschoben wurde (mindestens Bildschirmbreite)
+    bar.w = right - bx
+    boxes.extend(_extent(bar, bx, by))
+    hbox = mode.font.height + 3
+    lay.lines.append((0, hbox - 1, max(mode.width, right) - 1, hbox - 1))
     return _finish(lay, boxes)
 
 
