@@ -4,7 +4,8 @@ GEM-RSC-Anzeiger
 
 Zeigt den Inhalt einer GEM-Resource-Datei:
   - Bäume:   alle Objektbäume als Gliederung mit Typ, Inhalt, Lage, Flags, Status
-  - Menüs:   die Menübäume als Leiste mit den Menükästen nebeneinander, wie vom AES
+  - Menüs:   die Menübäume als Leiste mit den Menükästen nebeneinander, wie vom AES;
+             das Desk-Menü wahlweise wie nach menu_bar() ohne Accessories
   - Dialoge: alle übrigen Objektbäume gezeichnet wie vom AES, Farbtiefe wählbar
   - Strings: alle freien Strings; Alerts zusätzlich als Alertbox
   - Bilder:  senkrecht nach Bäumen gruppiert in Objektreihenfolge,
@@ -13,6 +14,7 @@ Zeigt den Inhalt einer GEM-Resource-Datei:
 Aufruf:  python3 viewer.py [DATEI.RSC] [DATEI.DEF]
 
 Eine gleichnamige DEF-Datei neben der RSC wird automatisch mitgeladen.
+Der zuletzt gewählte Reiter und alle Einstellungen bleiben über den Neustart erhalten.
 Dateien lassen sich auch per Drag & Drop ins Fenster ziehen.
 """
 
@@ -284,6 +286,7 @@ class Viewer(QMainWindow):
         self.selected = False
         self.split = s.value('split', False, type=bool)
         self.draw_char = s.value('drawChar', True, type=bool)
+        self.desk_fixup = s.value('deskFixup', True, type=bool)
         self.dialog_planes = int(s.value('dialogPlanes', 4))
         if self.dialog_planes not in DIALOG_PLANES:
             self.dialog_planes = 4
@@ -447,6 +450,14 @@ class Viewer(QMainWindow):
             box.currentIndexChanged.connect(self.set_dialog_planes)
             self.depth_boxes.append(box)
 
+        self.desk_box = QCheckBox('Desk-Menü ohne Accessories')
+        self.desk_box.setToolTip('Das Desk-Menü (erster Menükasten) so zeigen, wie menu_bar() es einrichtet,\n'
+                                 'wenn keine Accessories geladen sind (menu_fixup): Nur der erste Eintrag\n'
+                                 '(„Über …“) bleibt, der Kasten wird eine Zeile hoch.\n'
+                                 'Aus = alle Einträge so, wie sie in der Datei stehen.')
+        self.desk_box.setChecked(self.desk_fixup)
+        self.desk_box.toggled.connect(self.set_desk_fixup)
+
         self.sel_box = QCheckBox('Ausgewählt')
         self.sel_box.setToolTip('Bilder im Zustand SELECTED zeigen, wie das AES sie zeichnet')
         self.sel_box.toggled.connect(self.set_selected)
@@ -461,7 +472,7 @@ class Viewer(QMainWindow):
 
         pages = {
             'trees': (tree_buttons, self.tree_view),
-            'menus': ([QLabel('Farbtiefe '), self.depth_boxes[0]], self.menus_table),
+            'menus': ([QLabel('Farbtiefe '), self.depth_boxes[0], QLabel('   '), self.desk_box], self.menus_table),
             'dialogs': ([QLabel('Farbtiefe '), self.depth_boxes[1]], self.dialogs_table),
             'strings': ([], self.strings_table),
             'images': ([self.sel_box, self.char_box, self.split_box], self.table),
@@ -471,6 +482,8 @@ class Viewer(QMainWindow):
         for key in TABS:
             self.tabs.addTab(self._page(*pages[key]), TAB_TITLES[key])
         self.tabs.currentChanged.connect(self.tab_changed)
+        last = self.settings.value('tab', TABS[0])              # zuletzt gewählter Reiter
+        self.tabs.setCurrentIndex(TABS.index(last) if last in TABS else 0)
         self.tab_changed(self.tabs.currentIndex())
 
         empty = QLabel('RSC-Datei hierher ziehen oder mit Strg+O öffnen\n\n'
@@ -905,16 +918,19 @@ class Viewer(QMainWindow):
             if kind and tab != 'menus':
                 lines.append(kind)
             lines.append(plural(len(tree.objects), 'Objekt', 'Objekte'))
-            lay = dialogs.layout(tree, mode, self.names) if tree.error is None else None
+            fixup = self.desk_fixup and tab == 'menus'
+            lay = dialogs.layout(tree, mode, self.names, desk_fixup=fixup) if tree.error is None else None
             if lay is None:
                 lines.append(f'Fehler: {tree.error}' if tree.error else 'leer')
             else:
                 if lay.menu:
                     lines.append(f'Leiste und {plural(lay.menu, "Menükasten", "Menükästen")}')
+                    if lay.desk_fixup:
+                        lines.append('Desk-Menü ohne Accessories')
                 elif tab == 'menus':
                     lines.append('ohne Aufbau einer Menüleiste,\ngezeichnet ab der Wurzel')
                 lines.append(f'{lay.w}×{lay.h} Pixel')
-                key = (tree.index, self.screen_key, self.threed, planes)
+                key = (tree.index, self.screen_key, self.threed, planes, lay.desk_fixup)
                 view = BitmapView(None, zoom, self, f'Baum {tree.index}', zoom_y=zoom * mode.aspect,
                                   size=(lay.w, lay.h),
                                   factory=lambda lay=lay, key=key: self._draw_tree(lay, key, dmode),
@@ -1038,6 +1054,7 @@ class Viewer(QMainWindow):
 
     def tab_changed(self, _index: int):
         tab = self.current_tab
+        self.settings.setValue('tab', tab)
         self.zoom_box.setEnabled(tab in self.zooms)
         if tab in self.zooms:
             self.zoom_box.blockSignals(True)
@@ -1092,6 +1109,11 @@ class Viewer(QMainWindow):
             box.setCurrentIndex(index)
             box.blockSignals(False)
         self.rebuild('menus', 'dialogs')
+
+    def set_desk_fixup(self, on: bool):
+        self.desk_fixup = on
+        self.settings.setValue('deskFixup', on)
+        self.rebuild('menus')
 
     def set_threed(self, on: bool):
         self.threed = on

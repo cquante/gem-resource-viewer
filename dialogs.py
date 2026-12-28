@@ -4,12 +4,13 @@ Objektbäume als Bild: aus dem Baum des Parsers Zeichenbäume in Pixeln bauen
 
   Dialoge  wie ob_draw ab der Wurzel
   Menüs    wie mn_bar (Leiste) und menu_down (je Titel ein Menükasten),
-           die Menükästen nebeneinander unter der Leiste
+           die Menükästen nebeneinander unter der Leiste; auf Wunsch das
+           Desk-Menü wie nach menu_fixup ohne Accessories
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import objinfo
 from objdraw import (ADJ3DOUT, ADJ3DSTD, BLACK, G_BOX, G_IBOX, G_IMAGE, G_TITLE, HIDETREE, MAX_DEPTH,
@@ -31,6 +32,7 @@ class Layout:
     h: int = 1
     lines: list[tuple[int, int, int, int]] = field(default_factory=list)   # schwarze Linien
     menu: int = 0                                     # Anzahl Menükästen (0 = kein Menü)
+    desk_fixup: bool = False                          # Desk-Menü wie nach menu_fixup
 
 
 def label(o: Object, names: DefNames | None) -> str:
@@ -132,18 +134,35 @@ def is_menu(tree: Tree, names: DefNames | None = None) -> bool:
     return menu_parts(tree) is not None
 
 
+def menu_fixup(tree: Tree, dabox: Object) -> Object | None:
+    """
+    Desk-Menü wie menu_fixup() in gemmnlib.c, das mn_bar() beim Anzeigen der Leiste
+    aufruft, hier ohne geladene Accessories: Der erste Menükasten verliert alle Kinder
+    und bekommt nur das Objekt mit der nächsten Nummer zurück (dabox+1, „Über …“);
+    seine Höhe wird eine Zeichenhöhe. Mit Accessories kämen noch die Trennlinie
+    (dabox+2) und ab dabox+3 deren Namen dazu. None, wenn es dabox+1 nicht gibt.
+    """
+    about = next((o for o in tree.objects if o.obj == dabox.obj + 1), None)
+    if about is None:
+        return None
+    return replace(dabox, h=1, children=[about])     # h: 1 Zeichen, kein Pixelversatz
+
+
 def layout(tree: Tree, mode: ScreenMode, names: DefNames | None = None,
-           as_menu: bool = True) -> Layout | None:
-    """Zeichenbäume und Ausdehnung bestimmen (noch ohne zu zeichnen)."""
+           as_menu: bool = True, desk_fixup: bool = False) -> Layout | None:
+    """
+    Zeichenbäume und Ausdehnung bestimmen (noch ohne zu zeichnen).
+    desk_fixup: bei Menüs das Desk-Menü so zeigen, wie mn_bar() es ohne Accessories einrichtet.
+    """
     if tree.root is None:
         return None
     if as_menu and is_menu(tree, names):
-        return _menu_layout(tree, mode, names)
+        return _menu_layout(tree, mode, names, desk_fixup)
     root, boxes = _subtree(tree.root, mode, names)
     return _finish(Layout([(root, root.x, root.y)]), boxes)
 
 
-def _menu_layout(tree: Tree, mode: ScreenMode, names: DefNames | None) -> Layout:
+def _menu_layout(tree: Tree, mode: ScreenMode, names: DefNames | None, desk_fixup: bool = False) -> Layout:
     """
     Menüleiste aufgefächert: jeder Menükasten (menu_down) möglichst an seiner echten
     Position, nur so weit nach rechts geschoben, dass er den vorigen nicht überdeckt;
@@ -151,6 +170,9 @@ def _menu_layout(tree: Tree, mode: ScreenMode, names: DefNames | None) -> Layout
     Zuordnung wie menu_sub(): n-ter Titel unter THEACTIVE ↔ n-ter Kasten in THEMENUS.
     """
     bar_o, menus_o, boxes_o = menu_parts(tree)
+    desk = menu_fixup(tree, boxes_o[0]) if desk_fixup else None
+    if desk is not None:
+        boxes_o = [desk] + boxes_o[1:]
     root = _convert(tree.root, mode, names)
     menus = _convert(menus_o, mode, names)
 
@@ -162,7 +184,7 @@ def _menu_layout(tree: Tree, mode: ScreenMode, names: DefNames | None) -> Layout
     titles = [c for c in active.children if c.type == G_TITLE]
     active.children = [c for c in active.children if c.type != G_TITLE]
     ax0, ay0 = bx + active.x, by + active.y              # Lage von THEACTIVE
-    lay = Layout([(bar, bx, by)], menu=len(boxes_o))
+    lay = Layout([(bar, bx, by)], menu=len(boxes_o), desk_fixup=desk is not None)
 
     base_x, base_y = root.x + menus.x, root.y + menus.y
     box_cursor = title_cursor = None
