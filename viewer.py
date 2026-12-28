@@ -12,9 +12,10 @@ Zeigt den Inhalt einer GEM-Resource-Datei:
              waagerecht nach Anzahl der Bitebenen
   - Mauszeiger: Zeigerdateien wie EMUCURS.RSC, gezeichnet wie vom VDI, mit Hotspot
 
-Aufruf:  python3 viewer.py [DATEI.RSC] [DATEI.DEF]
+Aufruf:  python3 viewer.py [DATEI.RSC] [NAMENSDATEI]
 
-Eine gleichnamige DEF-Datei neben der RSC wird automatisch mitgeladen.
+Eine gleichnamige Namensdatei neben der RSC wird automatisch mitgeladen, gesucht
+wie von EmuTOS' erd in der Reihenfolge HRD, DEF, RSD, DFN.
 Der zuletzt gewählte Reiter und alle Einstellungen bleiben über den Neustart erhalten.
 Dateien lassen sich auch per Drag & Drop ins Fenster ziehen.
 """
@@ -512,7 +513,8 @@ class Viewer(QMainWindow):
         self.tab_changed(self.tabs.currentIndex())
 
         empty = QLabel('RSC-Datei hierher ziehen oder mit Strg+O öffnen\n\n'
-                       'Eine gleichnamige DEF-Datei wird mitgeladen; dann erscheinen die Namen.')
+                       'Eine gleichnamige Namensdatei (HRD, DEF, RSD oder DFN) wird mitgeladen;\n'
+                       'dann erscheinen die Namen.')
         empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty.setEnabled(False)
 
@@ -634,7 +636,8 @@ class Viewer(QMainWindow):
         start = self.settings.value('lastDir', str(Path.home()))
         paths, _ = QFileDialog.getOpenFileNames(
             self, 'Resource-Datei öffnen', start,
-            'GEM-Resource (*.rsc *.RSC *.def *.DEF);;Alle Dateien (*)')
+            'GEM-Resource (*.rsc *.RSC *.hrd *.HRD *.def *.DEF *.rsd *.RSD *.dfn *.DFN);;'
+            'Alle Dateien (*)')
         if paths:
             self.load(paths)
 
@@ -647,8 +650,8 @@ class Viewer(QMainWindow):
         paths = [str(p) for p in paths]
         suffix = lambda p: Path(p).suffix.lower()
         rsc_path = next((p for p in paths if suffix(p) == '.rsc'), None) \
-            or next((p for p in paths if suffix(p) != '.def'), None)
-        def_path = next((p for p in paths if suffix(p) == '.def'), None)
+            or next((p for p in paths if suffix(p) not in rsc.NAME_SUFFIXES), None)
+        def_path = next((p for p in paths if suffix(p) in rsc.NAME_SUFFIXES), None)
 
         if rsc_path:
             try:
@@ -661,12 +664,12 @@ class Viewer(QMainWindow):
             self.names = self.def_path = self.def_warning = None
             self._dialog_cache.clear()
             if def_path is None:
-                def_path = rsc.find_def(rsc_path)
+                def_path = rsc.find_names(rsc_path)
             self.settings.setValue('lastDir', str(Path(rsc_path).parent))
 
         if def_path and self.resource:
             try:
-                self.names = rsc.parse_def(Path(def_path).read_bytes())
+                self.names = rsc.parse_names(def_path)
                 self.def_path, self.def_warning = Path(def_path), None
             except (rsc.RscError, OSError) as e:
                 self.names, self.def_warning = None, f'{Path(def_path).name}: {e}'
@@ -693,7 +696,7 @@ class Viewer(QMainWindow):
         fill = {'images': (self.table, self._fill_images), 'trees': (self.tree_view, self._fill_trees),
                 'menus': (self.menus_table, lambda r: self._fill_drawings(
                     self.menus_table, menus, 'menus', 'Die Datei enthält kein Menü: Kein Baum hat den Aufbau '
-                    'einer Menüleiste, und die DEF-Datei nennt keinen als Menü.')),
+                    'einer Menüleiste, und die Namensdatei nennt keinen als Menü.')),
                 'dialogs': (self.dialogs_table, lambda r: self._fill_drawings(
                     self.dialogs_table, others, 'dialogs', no_dialogs)),
                 'strings': (self.strings_table, self._fill_strings),
@@ -1079,7 +1082,7 @@ class Viewer(QMainWindow):
             stack.extend(it.child(i) for i in range(it.childCount()))
 
     def _is_menu(self, tree: rsc.Tree) -> bool:
-        """Gehört in den Reiter „Menüs“: in der DEF-Datei als Menü eingetragen, sonst Aufbau einer Menüleiste."""
+        """Gehört in den Reiter „Menüs“: in der Namensdatei als Menü eingetragen, sonst Aufbau einer Menüleiste."""
         return self._tree_kind(tree) == TREE_KINDS[rsc.DEF_MENU]
 
     def _tree_kind(self, tree: rsc.Tree) -> str:

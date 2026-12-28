@@ -688,20 +688,26 @@ def parse(data: bytes) -> Resource:
 DEF_UNKNOWN, DEF_PANEL, DEF_MENU, DEF_DIALOG, DEF_ALERT, DEF_STRING, DEF_IMAGE = range(7)
 
 
-def parse_def(data: bytes) -> DefNames:
+NAME_SUFFIXES = ('.hrd', '.def', '.rsd', '.dfn')     # Namensdateien, gesucht in dieser Reihenfolge (wie erd)
+DEF_IMAGE_ALT = 7          # in vielen DEF-Dateien (z. B. EMUCURS) ebenfalls „freies Bild“; erd kennt ihn nicht
+
+
+def parse_def(data: bytes, what: str = 'DEF') -> DefNames:
     """
-    *.DEF des Atari-RCS: Wort Anzahl, dann je Eintrag 16 Byte:
+    *.DEF des Atari-RCS (und *.RSD, gleiches Format): Wort Anzahl, dann je Eintrag 16 Byte:
       +0 Wort (unbenutzt) · +2 Wort Index · +4 Art · +5 Typ · +6 Name (bis 8 Zeichen + NUL)
     Art 1 = Objekt, Index = Baum·256 + Objekt.
     Art 0 = Baum oder freies Element, je nach Typ:
       0 unbekannt, 1 Panel, 2 Menü, 3 Dialog (Index = Baumnummer),
-      4 Alert, 5 freier String (Index in rsh_frstr), 6 freies Bild (Index in rsh_frimg).
-    Manche RCS (z. B. das von EmuTOS) lassen die letzten 2 Byte des letzten Eintrags weg.
+      4 Alert, 5 freier String (Index in rsh_frstr), 6 freies Bild (Index in rsh_frimg);
+      7 kommt in manchen Dateien ebenfalls für freie Bilder vor.
+    Manche RCS (z. B. das von EmuTOS) lassen die letzten 2 Byte des letzten Eintrags weg;
+    erd liest die Einträge deshalb ab Offset 0 mit 4 Byte Vorspann (EmuTOS tools/erd.c, load_def).
     """
     r = Reader(data, little=False)
     count = r.w(0)
     if count * 16 > r.len:
-        raise RscError('DEF-Datei: Anzahl der Einträge passt nicht zur Dateigröße')
+        raise RscError(f'{what}-Datei: Anzahl der Einträge passt nicht zur Dateigröße')
     names = DefNames({}, {})
     for i in range(count):
         e = 2 + i * 16
@@ -713,7 +719,7 @@ def parse_def(data: bytes) -> DefNames:
             names.objects[(index >> 8, index & 0xff)] = name
         elif typ in (DEF_ALERT, DEF_STRING):
             names.strings[index] = name
-        elif typ == DEF_IMAGE:
+        elif typ in (DEF_IMAGE, DEF_IMAGE_ALT):
             names.images[index] = name
         else:
             names.trees[index] = name
@@ -721,18 +727,107 @@ def parse_def(data: bytes) -> DefNames:
     return names
 
 
+def parse_dfn(data: bytes) -> DefNames:
+    """
+    *.DFN, eine vereinfachte Form der DEF (EmuTOS tools/erd.c, load_dfn): Wort Anzahl
+    (Little-Endian), die Einträge zu 14 Byte ab Offset 0, also mit 2 Byte Vorspann:
+      +0 (Vorspann, beim ersten Eintrag die Anzahl) · +2 Objekt · +3 Baum · +4 Typ ·
+      +5 Kennung · +6 Name (8 Zeichen)
+    Typ 0 Objekt, 1 freier String, 2 Menü (Kennung 0) oder freies Bild (Kennung ≠ 0),
+    3 Dialog, 4 Alert. Bäume und freie Elemente: Index = Baum·256 + Objekt.
+    """
+    r = Reader(data, little=True)
+    count = r.w(0)
+    if count * 14 > r.len:
+        raise RscError('DFN-Datei: Anzahl der Einträge passt nicht zur Dateigröße')
+    names = DefNames({}, {})
+    for i in range(count):
+        e = i * 14
+        obj, tree, typ, ind = data[e + 2], data[e + 3], data[e + 4], data[e + 5]
+        name = data[e + 6:e + 14].split(b'\0', 1)[0].decode('latin-1')
+        index = tree << 8 | obj
+        if not name:
+            continue
+        if typ == 0:
+            names.objects[(tree, obj)] = name
+        elif typ in (1, 4):
+            names.strings[index] = name
+        elif typ == 2 and ind:
+            names.images[index] = name
+        elif typ in (2, 3):
+            names.trees[index] = name
+            names.tree_types[index] = DEF_MENU if typ == 2 else DEF_DIALOG
+    return names
+
+
+HRD_DIALOG, HRD_MENU, HRD_ALERT, HRD_FREESTR, HRD_FREEBIT, HRD_OBJECT, HRD_EOF, HRD_PREFIX = range(8)
+
+
+def parse_hrd(data: bytes) -> DefNames:
+    """
+    *.HRD (EmuTOS tools/erd.c, load_hrd), Big-Endian: Kopf 8 Byte (Wort Version = 1),
+    dann je Eintrag: Typ (Byte) · Füllbyte · Wort Baum · Wort Objekt · Name mit NUL
+    (bis 16 Zeichen, Groß- und Kleinschreibung). Typ 0 Dialog, 1 Menü, 2 Alert,
+    3 freier String, 4 freies Bild, 5 Objekt, 6 Dateiende, 7 Präfix.
+    Bei Alerts, freien Strings und Bildern steht der Index im Wort „Baum“.
+    """
+    r = Reader(data, little=False)
+    if r.len < 8:
+        raise RscError('HRD-Datei: zu kurz für den Kopf (8 Byte)')
+    version = r.w(0)
+    if version != 1:
+        raise RscError(f'HRD-Datei: unbekannte Version {version}')
+    names = DefNames({}, {})
+    pos = 8
+    while pos + 6 <= r.len:
+        typ, tree, obj = data[pos], r.w(pos + 2), r.w(pos + 4)
+        if typ == HRD_EOF:
+            break
+        end = data.find(b'\0', pos + 6)
+        if end < 0:
+            end = r.len
+        name = data[pos + 6:end][:64].decode('latin-1')
+        pos = end + 1
+        if not name:
+            continue
+        if typ == HRD_OBJECT:
+            names.objects[(tree, obj)] = name
+        elif typ in (HRD_ALERT, HRD_FREESTR):
+            names.strings[tree] = name
+        elif typ == HRD_FREEBIT:
+            names.images[tree] = name
+        elif typ in (HRD_DIALOG, HRD_MENU):
+            names.trees[tree] = name
+            names.tree_types[tree] = DEF_MENU if typ == HRD_MENU else DEF_DIALOG
+    return names
+
+
+def parse_names(path: str | Path) -> DefNames:
+    """Namensdatei nach ihrer Endung lesen: HRD, DEF, RSD oder DFN."""
+    p = Path(path)
+    data = p.read_bytes()
+    suffix = p.suffix.lower()
+    if suffix == '.hrd':
+        return parse_hrd(data)
+    if suffix == '.dfn':
+        return parse_dfn(data)
+    return parse_def(data, 'RSD' if suffix == '.rsd' else 'DEF')
+
+
 def parse_file(path: str | Path) -> Resource:
     return parse(Path(path).read_bytes())
 
 
-def find_def(rsc_path: str | Path) -> Path | None:
-    """Sucht die zur RSC gehörende DEF-Datei (gleicher Name, beliebige Schreibweise)."""
+def find_names(rsc_path: str | Path) -> Path | None:
+    """
+    Sucht die zur RSC gehörende Namensdatei (gleicher Name, beliebige Schreibweise),
+    in derselben Reihenfolge wie erd: HRD, DEF, RSD, DFN.
+    """
     p = Path(rsc_path)
     stem = p.stem.lower()
     try:
-        for c in p.parent.iterdir():
-            if c.stem.lower() == stem and c.suffix.lower() == '.def':
-                return c
+        found = {c.suffix.lower(): c for c in p.parent.iterdir()
+                 if c.stem.lower() == stem and c.suffix.lower() in NAME_SUFFIXES}
     except OSError:
-        pass
-    return None
+        return None
+    return next((found[s] for s in NAME_SUFFIXES if s in found), None)
