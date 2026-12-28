@@ -6,9 +6,8 @@ Zeigt den Inhalt einer GEM-Resource-Datei:
   - Bilder:  senkrecht nach Bäumen gruppiert in Objektreihenfolge,
              waagerecht nach Anzahl der Bitebenen
   - Bäume:   alle Objektbäume als Gliederung mit Typ, Inhalt, Lage, Flags, Status
-  - Dialoge: alle Objektbäume gezeichnet wie vom AES, waagerecht in den
-             Farbtiefen 1, 2, 4 und 8 Ebenen; Menüs als Leiste mit den
-             Menükästen nebeneinander
+  - Dialoge: alle Objektbäume gezeichnet wie vom AES, Farbtiefe wählbar;
+             Menüs als Leiste mit den Menükästen nebeneinander
   - Strings: alle freien Strings; Alerts zusätzlich als Alertbox
 
 Aufruf:  python3 viewer.py [DATEI.RSC] [DATEI.DEF]
@@ -54,7 +53,7 @@ BACKGROUNDS = {
 
 TABS = ('images', 'trees', 'dialogs', 'strings')    # Reihenfolge der Reiter
 DEFAULT_ZOOM = {'images': 3, 'dialogs': 1, 'strings': 1}   # Reiter mit Grafik
-DIALOG_PLANES = (1, 2, 4, 8)                    # Farbtiefen im Reiter Dialoge (2 bis 256 Farben)
+DIALOG_PLANES = (1, 2, 4, 8)                    # wählbare Farbtiefen im Reiter Dialoge (2 bis 256 Farben)
 TREE_KINDS = {0: 'unbekannt', 1: 'Panel', 2: 'Menü', 3: 'Dialog', 5: 'freier Baum'}
 TREE_COLUMNS = ['Objekt', 'Typ', 'Inhalt', 'Position', 'Größe', 'Flags', 'Status', 'ob_spec']
 SPLIT_PER_ROW = 5          # Teilbilder pro Zeile in der zerlegten Ansicht
@@ -94,8 +93,38 @@ def to_qimage(r: render.Rendered) -> QImage:
     return QImage(buf.tobytes(), r.w, r.h, r.w * 4, QImage.Format.Format_ARGB32).copy()
 
 
-def make_table(headers: list[str]) -> QTableWidget:
-    t = QTableWidget()
+class FitTable(QTableWidget):
+    """
+    Tabelle, deren letzte Spalte nie schmaler als ihr Inhalt wird (dann erscheint der
+    waagerechte Schiebebalken) und bei Platz trotzdem bis zum Rand reicht – auch wenn
+    sich die Fenstergröße ändert. (stretchLastSection staucht sie auf die Fensterbreite.)
+    """
+
+    last_content = 0                  # Breite, die der Inhalt der letzten Spalte braucht
+
+    def fit_columns(self):
+        """Nach dem Füllen und Ausmessen der übrigen Spalten aufrufen."""
+        last = self.columnCount() - 1
+        if last < 0:
+            return
+        self.resizeColumnToContents(last)
+        self.last_content = self.columnWidth(last)
+        self.fit_last()
+
+    def fit_last(self):
+        last = self.columnCount() - 1
+        if last < 0:
+            return
+        room = self.viewport().width() - sum(self.columnWidth(c) for c in range(last))
+        self.setColumnWidth(last, max(self.last_content, room))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_last()
+
+
+def make_table(headers: list[str]) -> FitTable:
+    t = FitTable()
     t.verticalHeader().setVisible(False)
     t.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
     t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -103,17 +132,10 @@ def make_table(headers: list[str]) -> QTableWidget:
     t.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
     t.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
     t.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-    t.horizontalHeader().setStretchLastSection(True)
+    t.horizontalHeader().setStretchLastSection(False)
     t.setColumnCount(len(headers))
     t.setHorizontalHeaderLabels(headers)
     return t
-
-
-def stretch_last(t: QTableWidget) -> None:
-    """Letzte Spalte nach resizeColumnsToContents wieder bis zum Rand ziehen."""
-    header = t.horizontalHeader()
-    header.setStretchLastSection(False)
-    header.setStretchLastSection(True)
 
 
 class BitmapView(QWidget):
@@ -261,6 +283,9 @@ class Viewer(QMainWindow):
         self.selected = False
         self.split = s.value('split', False, type=bool)
         self.draw_char = s.value('drawChar', True, type=bool)
+        self.dialog_planes = int(s.value('dialogPlanes', 4))
+        if self.dialog_planes not in DIALOG_PLANES:
+            self.dialog_planes = 4
 
         self.resource: rsc.Resource | None = None
         self._dialog_cache: dict[tuple, objdraw.Screen] = {}
@@ -364,8 +389,8 @@ class Viewer(QMainWindow):
             self.screen_box.addItem(mode.name, key)
         self.screen_box.setCurrentIndex(list(objdraw.SCREEN_MODES).index(self.screen_key))
         self.screen_box.setToolTip('Auflösung für Alerts: Farbanzahl, Systemschrift, Bildschirmbreite.\n'
-                                   'Dialoge stehen in allen Farbtiefen nebeneinander; für sie zählen von\n'
-                                   'hier Systemschrift, Bildschirmbreite und Pixelform.')
+                                   'Für Dialoge zählen von hier Systemschrift, Bildschirmbreite und Pixelform;\n'
+                                   'ihre Farbtiefe wählt man im Reiter „Dialoge“.')
         self.screen_box.currentIndexChanged.connect(self.set_screen)
         tb2.addWidget(self.screen_box)
         tb2.addSeparator()
@@ -438,7 +463,25 @@ class Viewer(QMainWindow):
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(self.table, 'Bilder')
         self.tabs.addTab(trees_page, 'Bäume')
-        self.tabs.addTab(self.dialogs_table, 'Dialoge')
+        dialogs_page = QWidget()
+        dl = QVBoxLayout(dialogs_page)
+        dl.setContentsMargins(0, 4, 0, 0)
+        dl.setSpacing(4)
+        dbar = QHBoxLayout()
+        dbar.setContentsMargins(6, 0, 6, 0)
+        dbar.addWidget(QLabel('Farbtiefe '))
+        self.depth_box = QComboBox()
+        self.depth_box.setToolTip('Farbtiefe, in der die Dialoge gezeichnet werden. Schrift, Bildschirmbreite\n'
+                                  'und Pixelform kommen aus „Bildschirm“.')
+        for planes in DIALOG_PLANES:
+            self.depth_box.addItem(plane_label(planes).replace('\n', ' · '), planes)
+        self.depth_box.setCurrentIndex(DIALOG_PLANES.index(self.dialog_planes))
+        self.depth_box.currentIndexChanged.connect(self.set_dialog_planes)
+        dbar.addWidget(self.depth_box)
+        dbar.addStretch(1)
+        dl.addLayout(dbar)
+        dl.addWidget(self.dialogs_table, 1)
+        self.tabs.addTab(dialogs_page, 'Dialoge')
         self.tabs.addTab(self.strings_table, 'Strings')
         self.tabs.currentChanged.connect(self.tab_changed)
 
@@ -679,7 +722,7 @@ class Viewer(QMainWindow):
 
         t.resizeColumnsToContents()
         t.resizeRowsToContents()
-        stretch_last(t)
+        t.fit_columns()
 
     def _fill_strings(self, res: rsc.Resource):
         t = self.strings_table
@@ -726,7 +769,7 @@ class Viewer(QMainWindow):
         t.setColumnWidth(1, 30 * t.fontMetrics().horizontalAdvance('M'))
         t.resizeColumnToContents(2)
         t.resizeRowsToContents()
-        stretch_last(t)
+        t.fit_columns()
 
     def _fill_trees(self, res: rsc.Resource):
         tv = self.tree_view
@@ -821,13 +864,12 @@ class Viewer(QMainWindow):
     def _fill_dialogs(self, res: rsc.Resource):
         t = self.dialogs_table
         t.setRowCount(0)                       # entfernt auch alte Zellen-Widgets
+        planes = self.dialog_planes
         t.setColumnCount(2)
-        t.setHorizontalHeaderLabels(['Baum', 'Darstellung in ' + ', '.join(map(str, DIALOG_PLANES[:-1]))
-                                     + f' und {DIALOG_PLANES[-1]} Ebenen'])
-        small = QFont(t.font())
-        small.setPointSizeF(small.pointSizeF() * 0.9)
+        t.setHorizontalHeaderLabels(['Baum', 'Darstellung · ' + plane_label(planes).replace('\n', ' · ')])
         t.setRowCount(len(res.trees))
         mode = self.screen_mode
+        dmode = replace(mode, key=f'{mode.key}/{planes}', planes=planes)   # Schrift aus „Bildschirm“
         zoom = self.zooms['dialogs']
         for row, tree in enumerate(res.trees):
             lines = [f'Baum {tree.index}']
@@ -845,35 +887,23 @@ class Viewer(QMainWindow):
                 if lay.menu:
                     lines.append(f'Leiste und {plural(lay.menu, "Menükasten", "Menükästen")}')
                 lines.append(f'{lay.w}×{lay.h} Pixel')
-                # die Lage hängt nur von Schrift und Breite ab; gezeichnet wird je Farbtiefe,
-                # nebeneinander in einer Zelle, damit jede Zeile nur so breit wie ihr Baum ist
+                key = (tree.index, self.screen_key, self.threed, planes)
+                view = BitmapView(None, zoom, self, f'Baum {tree.index}', zoom_y=zoom * mode.aspect,
+                                  size=(lay.w, lay.h),
+                                  factory=lambda lay=lay, key=key: self._draw_tree(lay, key, dmode),
+                                  on_click=self.locate_object, bg_planes=planes)
                 box = QWidget()
-                row_lay = QHBoxLayout(box)
-                row_lay.setContentsMargins(8, 4, 8, 6)
-                row_lay.setSpacing(16)
-                for planes in DIALOG_PLANES:
-                    dmode = replace(mode, key=f'{mode.key}/{planes}', planes=planes)
-                    key = (tree.index, self.screen_key, self.threed, planes)
-                    view = BitmapView(None, zoom, self, f'Baum {tree.index} · {plural(planes, "Ebene", "Ebenen")}',
-                                      zoom_y=zoom * mode.aspect, size=(lay.w, lay.h),
-                                      factory=lambda lay=lay, key=key, dmode=dmode: self._draw_tree(lay, key, dmode),
-                                      on_click=self.locate_object, bg_planes=planes)
-                    caption = QLabel(plane_label(planes).replace('\n', ' · '))
-                    caption.setFont(small)
-                    column = QVBoxLayout()
-                    column.setSpacing(2)
-                    column.addWidget(caption)
-                    column.addWidget(view, alignment=TOP_LEFT)
-                    column.addStretch(1)
-                    row_lay.addLayout(column)
-                row_lay.addStretch(1)
+                lay_w = QVBoxLayout(box)
+                lay_w.setContentsMargins(8, 6, 8, 6)
+                lay_w.addWidget(view, alignment=TOP_LEFT)
+                lay_w.addStretch(1)
                 t.setCellWidget(row, 1, box)
             info = QTableWidgetItem('\n'.join(lines))
             info.setTextAlignment(TOP_LEFT)
             t.setItem(row, 0, info)
         t.resizeColumnsToContents()
         t.resizeRowsToContents()
-        stretch_last(t)
+        t.fit_columns()
 
     def _draw_tree(self, lay: dialogs.Layout, key: tuple, mode: objdraw.ScreenMode) -> render.Rendered:
         scr = self._dialog_cache.get(key)
@@ -1023,6 +1053,11 @@ class Viewer(QMainWindow):
         self.screen_key = self.screen_box.itemData(index)
         self.settings.setValue('screen', self.screen_key)
         self.rebuild('strings', 'trees', 'dialogs')
+
+    def set_dialog_planes(self, index: int):
+        self.dialog_planes = self.depth_box.itemData(index)
+        self.settings.setValue('dialogPlanes', self.dialog_planes)
+        self.rebuild('dialogs')
 
     def set_threed(self, on: bool):
         self.threed = on
