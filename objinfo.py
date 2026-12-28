@@ -5,6 +5,7 @@ Farbwort, TEDINFO und ob_spec – für die Gliederung und die Statuszeile.
 
 from __future__ import annotations
 
+import multilang
 from palettes import VDI_NAMES
 from rsc import OBJ_TYPES, Object, atari_chr
 
@@ -95,14 +96,14 @@ def thickness(v: int) -> str:
     return f'Rahmen {v:+d}' if v else 'kein Rahmen'
 
 
-def content(obj: Object) -> str:
-    """Kurzer Inhalt für die Spalte „Inhalt“."""
+def content(obj: Object, lang: int = multilang.ORIGINAL) -> str:
+    """Kurzer Inhalt für die Spalte „Inhalt“ (lang: Fassung mehrsprachiger Texte)."""
     if obj.error:
         return f'Fehler: {obj.error}'
     if obj.text is not None:
-        return f'„{visible(obj.text)}“'
+        return f'„{visible(multilang.pick(obj.text, lang))}“'
     if obj.ted is not None:
-        return f'„{visible(obj.ted.text)}“'
+        return f'„{visible(multilang.pick_ted(obj.ted, obj.type, lang).text)}“'
     if obj.type == 27:                                          # G_BOXCHAR
         ch = (obj.spec >> 24) & 0xFF
         return f'Zeichen „{atari_chr(ch)}“' if ch >= 0x20 else f'Zeichen 0x{ch:02X}'
@@ -117,7 +118,7 @@ def content(obj: Object) -> str:
     return ''
 
 
-def details(obj: Object) -> str:
+def details(obj: Object, lang: int = multilang.ORIGINAL) -> str:
     """Entschlüsselter ob_spec für die Spalte „ob_spec“."""
     if obj.error:
         return f'0x{obj.spec:08X}'
@@ -125,7 +126,7 @@ def details(obj: Object) -> str:
         th = (obj.spec >> 16) & 0xFF
         return f'{thickness(th - 256 if th > 128 else th)}, {color_word(obj.spec & 0xFFFF)}'
     if obj.ted is not None:
-        t = obj.ted
+        t = multilang.pick_ted(obj.ted, obj.type, lang)
         parts = [FONT_NAMES.get(t.font, f'Schrift {t.font}'), JUST_NAMES.get(t.just, f'Ausrichtung {t.just}'),
                  thickness(t.thickness), color_word(t.color)]
         if obj.type in (29, 30):                                # G_FTEXT, G_FBOXTEXT
@@ -133,7 +134,7 @@ def details(obj: Object) -> str:
             parts.append(f'gültig „{visible(t.valid)}“')
         return ', '.join(parts)
     if obj.text is not None:
-        return f'{len(obj.text)} Zeichen'
+        return f'{len(multilang.pick(obj.text, lang))} Zeichen'
     item = obj.item
     if item is not None and item.kind != 'error':
         if item.kind == 'image':
