@@ -3,12 +3,12 @@
 GEM-RSC-Anzeiger
 
 Zeigt den Inhalt einer GEM-Resource-Datei:
+  - Bäume:   alle Objektbäume als Gliederung mit Typ, Inhalt, Lage, Flags, Status
+  - Menüs:   die Menübäume als Leiste mit den Menükästen nebeneinander, wie vom AES
+  - Dialoge: alle übrigen Objektbäume gezeichnet wie vom AES, Farbtiefe wählbar
+  - Strings: alle freien Strings; Alerts zusätzlich als Alertbox
   - Bilder:  senkrecht nach Bäumen gruppiert in Objektreihenfolge,
              waagerecht nach Anzahl der Bitebenen
-  - Bäume:   alle Objektbäume als Gliederung mit Typ, Inhalt, Lage, Flags, Status
-  - Dialoge: alle Objektbäume gezeichnet wie vom AES, Farbtiefe wählbar;
-             Menüs als Leiste mit den Menükästen nebeneinander
-  - Strings: alle freien Strings; Alerts zusätzlich als Alertbox
 
 Aufruf:  python3 viewer.py [DATEI.RSC] [DATEI.DEF]
 
@@ -51,9 +51,10 @@ BACKGROUNDS = {
     'desktop': 'Desktop-Raster',
 }
 
-TABS = ('images', 'trees', 'dialogs', 'strings')    # Reihenfolge der Reiter
-DEFAULT_ZOOM = {'images': 3, 'dialogs': 1, 'strings': 1}   # Reiter mit Grafik
-DIALOG_PLANES = (1, 2, 4, 8)                    # wählbare Farbtiefen im Reiter Dialoge (2 bis 256 Farben)
+TABS = ('trees', 'menus', 'dialogs', 'strings', 'images')    # Reihenfolge der Reiter
+TAB_TITLES = {'trees': 'Bäume', 'menus': 'Menüs', 'dialogs': 'Dialoge', 'strings': 'Strings', 'images': 'Bilder'}
+DEFAULT_ZOOM = {'menus': 1, 'dialogs': 1, 'strings': 1, 'images': 3}   # Reiter mit Grafik
+DIALOG_PLANES = (1, 2, 4, 8)          # wählbare Farbtiefen für Menüs und Dialoge (2 bis 256 Farben)
 TREE_KINDS = {0: 'unbekannt', 1: 'Panel', 2: 'Menü', 3: 'Dialog', 5: 'freier Baum'}
 TREE_COLUMNS = ['Objekt', 'Typ', 'Inhalt', 'Position', 'Größe', 'Flags', 'Status', 'ob_spec']
 SPLIT_PER_ROW = 5          # Teilbilder pro Zeile in der zerlegten Ansicht
@@ -322,7 +323,7 @@ class Viewer(QMainWindow):
     def _build_ui(self):
         style = self.style()
 
-        # Werkzeugleiste 1: Datei, Zoom, Farben, Bilder
+        # Werkzeugleiste 1: Datei, Zoom, Palette
         tb = QToolBar('Werkzeuge')
         tb.setMovable(False)
         tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -344,7 +345,6 @@ class Viewer(QMainWindow):
         self.zoom_box.setRange(1, 12)
         self.zoom_box.setSuffix('×')
         self.zoom_box.setToolTip('Vergrößerung; jeder Reiter merkt sich seine eigene')
-        self.zoom_box.setValue(self.zooms[TABS[0]])
         self.zoom_box.valueChanged.connect(self.set_zoom)
         tb.addWidget(self.zoom_box)
         for key, delta in ((QKeySequence.StandardKey.ZoomIn, 1), (QKeySequence.StandardKey.ZoomOut, -1)):
@@ -361,24 +361,7 @@ class Viewer(QMainWindow):
         self.palette_box.currentIndexChanged.connect(self.set_palette)
         tb.addWidget(self.palette_box)
 
-        tb.addSeparator()
-
-        self.sel_box = QCheckBox('Ausgewählt')
-        self.sel_box.setToolTip('Bilder im Zustand SELECTED zeigen, wie das AES sie zeichnet')
-        self.sel_box.toggled.connect(self.set_selected)
-        tb.addWidget(self.sel_box)
-        self.char_box = QCheckBox('Laufwerksbuchstaben')
-        self.char_box.setToolTip('Das Icon-Zeichen (ib_char) wie der Desktop mit der 6×6-Systemschrift einzeichnen')
-        self.char_box.setChecked(self.draw_char)
-        self.char_box.toggled.connect(self.set_draw_char)
-        tb.addWidget(self.char_box)
-        self.split_box = QCheckBox('Bitebenen einzeln')
-        self.split_box.setToolTip('Unter jedem Bild seine einzelnen Bitebenen und die Maske zeigen')
-        self.split_box.setChecked(self.split)
-        self.split_box.toggled.connect(self.set_split)
-        tb.addWidget(self.split_box)
-
-        # Werkzeugleiste 2: Darstellung von Dialogen und Alerts
+        # Werkzeugleiste 2: Darstellung von Menüs, Dialogen und Alerts
         self.addToolBarBreak()
         tb2 = QToolBar('Darstellung')
         tb2.setMovable(False)
@@ -389,8 +372,8 @@ class Viewer(QMainWindow):
             self.screen_box.addItem(mode.name, key)
         self.screen_box.setCurrentIndex(list(objdraw.SCREEN_MODES).index(self.screen_key))
         self.screen_box.setToolTip('Auflösung für Alerts: Farbanzahl, Systemschrift, Bildschirmbreite.\n'
-                                   'Für Dialoge zählen von hier Systemschrift, Bildschirmbreite und Pixelform;\n'
-                                   'ihre Farbtiefe wählt man im Reiter „Dialoge“.')
+                                   'Für Menüs und Dialoge zählen von hier Systemschrift, Bildschirmbreite und\n'
+                                   'Pixelform; ihre Farbtiefe wählt man in den Reitern „Menüs“ und „Dialoge“.')
         self.screen_box.currentIndexChanged.connect(self.set_screen)
         tb2.addWidget(self.screen_box)
         tb2.addSeparator()
@@ -431,6 +414,7 @@ class Viewer(QMainWindow):
         self.info.linkActivated.connect(self.show_warnings)
 
         self.table = make_table(['Objekt'])
+        self.menus_table = make_table(['Baum', 'Darstellung'])
         self.dialogs_table = make_table(['Baum', 'Darstellung'])
         self.strings_table = make_table(['Nr.', 'Inhalt', 'Alertbox'])
         self.strings_table.setWordWrap(True)
@@ -443,47 +427,51 @@ class Viewer(QMainWindow):
         # letzte Spalte nicht auf die Fensterbreite stauchen, sonst fehlt der waagerechte Schiebebalken
         self.tree_view.header().setStretchLastSection(False)
         self.tree_view.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        trees_page = QWidget()
-        tl = QVBoxLayout(trees_page)
-        tl.setContentsMargins(0, 4, 0, 0)
-        tl.setSpacing(4)
-        bar = QHBoxLayout()
-        bar.setContentsMargins(6, 0, 6, 0)
+        tree_buttons = []
         for text, slot in (('Alle aufklappen', self.tree_view.expandAll),
                            ('Nur Bäume', lambda: self.tree_view.expandToDepth(0)),
                            ('Alle zuklappen', self.tree_view.collapseAll)):
             button = QPushButton(text)
             button.clicked.connect(slot)
-            bar.addWidget(button)
-        bar.addStretch(1)
-        tl.addLayout(bar)
-        tl.addWidget(self.tree_view, 1)
+            tree_buttons.append(button)
 
+        # Menüs und Dialoge teilen sich die Farbtiefe: zwei Auswahlfelder, ein Wert
+        self.depth_boxes = []
+        for _ in range(2):
+            box = QComboBox()
+            box.setToolTip('Farbtiefe, in der Menüs und Dialoge gezeichnet werden. Schrift,\n'
+                           'Bildschirmbreite und Pixelform kommen aus „Bildschirm“.')
+            for planes in DIALOG_PLANES:
+                box.addItem(plane_label(planes).replace('\n', ' · '), planes)
+            box.setCurrentIndex(DIALOG_PLANES.index(self.dialog_planes))
+            box.currentIndexChanged.connect(self.set_dialog_planes)
+            self.depth_boxes.append(box)
+
+        self.sel_box = QCheckBox('Ausgewählt')
+        self.sel_box.setToolTip('Bilder im Zustand SELECTED zeigen, wie das AES sie zeichnet')
+        self.sel_box.toggled.connect(self.set_selected)
+        self.char_box = QCheckBox('Laufwerksbuchstaben')
+        self.char_box.setToolTip('Das Icon-Zeichen (ib_char) wie der Desktop mit der 6×6-Systemschrift einzeichnen')
+        self.char_box.setChecked(self.draw_char)
+        self.char_box.toggled.connect(self.set_draw_char)
+        self.split_box = QCheckBox('Bitebenen einzeln')
+        self.split_box.setToolTip('Unter jedem Bild seine einzelnen Bitebenen und die Maske zeigen')
+        self.split_box.setChecked(self.split)
+        self.split_box.toggled.connect(self.set_split)
+
+        pages = {
+            'trees': (tree_buttons, self.tree_view),
+            'menus': ([QLabel('Farbtiefe '), self.depth_boxes[0]], self.menus_table),
+            'dialogs': ([QLabel('Farbtiefe '), self.depth_boxes[1]], self.dialogs_table),
+            'strings': ([], self.strings_table),
+            'images': ([self.sel_box, self.char_box, self.split_box], self.table),
+        }
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
-        self.tabs.addTab(self.table, 'Bilder')
-        self.tabs.addTab(trees_page, 'Bäume')
-        dialogs_page = QWidget()
-        dl = QVBoxLayout(dialogs_page)
-        dl.setContentsMargins(0, 4, 0, 0)
-        dl.setSpacing(4)
-        dbar = QHBoxLayout()
-        dbar.setContentsMargins(6, 0, 6, 0)
-        dbar.addWidget(QLabel('Farbtiefe '))
-        self.depth_box = QComboBox()
-        self.depth_box.setToolTip('Farbtiefe, in der die Dialoge gezeichnet werden. Schrift, Bildschirmbreite\n'
-                                  'und Pixelform kommen aus „Bildschirm“.')
-        for planes in DIALOG_PLANES:
-            self.depth_box.addItem(plane_label(planes).replace('\n', ' · '), planes)
-        self.depth_box.setCurrentIndex(DIALOG_PLANES.index(self.dialog_planes))
-        self.depth_box.currentIndexChanged.connect(self.set_dialog_planes)
-        dbar.addWidget(self.depth_box)
-        dbar.addStretch(1)
-        dl.addLayout(dbar)
-        dl.addWidget(self.dialogs_table, 1)
-        self.tabs.addTab(dialogs_page, 'Dialoge')
-        self.tabs.addTab(self.strings_table, 'Strings')
+        for key in TABS:
+            self.tabs.addTab(self._page(*pages[key]), TAB_TITLES[key])
         self.tabs.currentChanged.connect(self.tab_changed)
+        self.tab_changed(self.tabs.currentIndex())
 
         empty = QLabel('RSC-Datei hierher ziehen oder mit Strg+O öffnen\n\n'
                        'Eine gleichnamige DEF-Datei wird mitgeladen; dann erscheinen die Namen.')
@@ -503,6 +491,24 @@ class Viewer(QMainWindow):
         self.setCentralWidget(central)
         self.info.hide()
         self.statusBar()
+
+    @staticmethod
+    def _page(bar_widgets: list[QWidget], content: QWidget) -> QWidget:
+        """Reiterseite: oben eine Leiste mit den Bedienelementen des Reiters, darunter der Inhalt."""
+        if not bar_widgets:
+            return content
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 4, 0, 0)
+        lay.setSpacing(4)
+        bar = QHBoxLayout()
+        bar.setContentsMargins(6, 0, 6, 0)
+        for w in bar_widgets:
+            bar.addWidget(w)
+        bar.addStretch(1)
+        lay.addLayout(bar)
+        lay.addWidget(content, 1)
+        return page
 
     @staticmethod
     def _make_checker() -> QPixmap:
@@ -639,8 +645,18 @@ class Viewer(QMainWindow):
             self.info.hide()
             return
 
+        menus = [t for t in res.trees if self._is_menu(t)]
+        others = [t for t in res.trees if not self._is_menu(t)]
+        if not res.trees:
+            no_dialogs = 'Die Datei enthält keine Objektbäume.'
+        else:
+            no_dialogs = 'Alle Bäume der Datei sind Menüs; sie stehen im Reiter „Menüs“.'
         fill = {'images': (self.table, self._fill_images), 'trees': (self.tree_view, self._fill_trees),
-                'dialogs': (self.dialogs_table, self._fill_dialogs),
+                'menus': (self.menus_table, lambda r: self._fill_drawings(
+                    self.menus_table, menus, 'menus', 'Die Datei enthält kein Menü: Kein Baum hat den Aufbau '
+                    'einer Menüleiste, und die DEF-Datei nennt keinen als Menü.')),
+                'dialogs': (self.dialogs_table, lambda r: self._fill_drawings(
+                    self.dialogs_table, others, 'dialogs', no_dialogs)),
                 'strings': (self.strings_table, self._fill_strings)}
         self.setUpdatesEnabled(False)
         try:
@@ -652,11 +668,10 @@ class Viewer(QMainWindow):
         finally:
             self.setUpdatesEnabled(True)
 
-        n_images = sum(len(g.items) for g in res.groups)
-        self.tabs.setTabText(TABS.index('images'), f'Bilder ({n_images})')
-        self.tabs.setTabText(TABS.index('trees'), f'Bäume ({len(res.trees)})')
-        self.tabs.setTabText(TABS.index('dialogs'), f'Dialoge ({len(res.trees)})')
-        self.tabs.setTabText(TABS.index('strings'), f'Strings ({len(res.strings)})')
+        counts = {'trees': len(res.trees), 'menus': len(menus), 'dialogs': len(others),
+                  'strings': len(res.strings), 'images': sum(len(g.items) for g in res.groups)}
+        for key, n in counts.items():
+            self.tabs.setTabText(TABS.index(key), f'{TAB_TITLES[key]} ({n})')
         self.setWindowTitle(f'{self.rsc_path.name} – {APP_NAME}')
         self.info.setText(self._summary(res))
         self.info.show()
@@ -861,23 +876,33 @@ class Viewer(QMainWindow):
                     it.setExpanded(False)
                 stack.extend(it.child(i) for i in range(it.childCount()))
 
-    def _fill_dialogs(self, res: rsc.Resource):
-        t = self.dialogs_table
+    def _fill_drawings(self, t: FitTable, trees: list[rsc.Tree], tab: str, empty: str):
+        """Reiter „Menüs“ oder „Dialoge“: die Bäume gezeichnet wie vom AES."""
+        t.clearSpans()
         t.setRowCount(0)                       # entfernt auch alte Zellen-Widgets
         planes = self.dialog_planes
         t.setColumnCount(2)
         t.setHorizontalHeaderLabels(['Baum', 'Darstellung · ' + plane_label(planes).replace('\n', ' · ')])
-        t.setRowCount(len(res.trees))
+        if not trees:
+            t.setRowCount(1)
+            note = QTableWidgetItem(empty)
+            note.setForeground(self.palette().color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text))
+            t.setSpan(0, 0, 1, 2)
+            t.setItem(0, 0, note)
+            t.setColumnWidth(0, t.horizontalHeader().sectionSizeHint(0))
+            t.fit_columns()
+            return
+        t.setRowCount(len(trees))
         mode = self.screen_mode
         dmode = replace(mode, key=f'{mode.key}/{planes}', planes=planes)   # Schrift aus „Bildschirm“
-        zoom = self.zooms['dialogs']
-        for row, tree in enumerate(res.trees):
+        zoom = self.zooms[tab]
+        for row, tree in enumerate(trees):
             lines = [f'Baum {tree.index}']
             name = self.names.trees.get(tree.index) if self.names else None
             if name:
                 lines[0] += f' · {name}'
             kind = self._tree_kind(tree)
-            if kind:
+            if kind and tab != 'menus':
                 lines.append(kind)
             lines.append(plural(len(tree.objects), 'Objekt', 'Objekte'))
             lay = dialogs.layout(tree, mode, self.names) if tree.error is None else None
@@ -886,6 +911,8 @@ class Viewer(QMainWindow):
             else:
                 if lay.menu:
                     lines.append(f'Leiste und {plural(lay.menu, "Menükasten", "Menükästen")}')
+                elif tab == 'menus':
+                    lines.append('ohne Aufbau einer Menüleiste,\ngezeichnet ab der Wurzel')
                 lines.append(f'{lay.w}×{lay.h} Pixel')
                 key = (tree.index, self.screen_key, self.threed, planes)
                 view = BitmapView(None, zoom, self, f'Baum {tree.index}', zoom_y=zoom * mode.aspect,
@@ -928,11 +955,15 @@ class Viewer(QMainWindow):
                 return
             stack.extend(it.child(i) for i in range(it.childCount()))
 
+    def _is_menu(self, tree: rsc.Tree) -> bool:
+        """Gehört in den Reiter „Menüs“: in der DEF-Datei als Menü eingetragen, sonst Aufbau einer Menüleiste."""
+        return self._tree_kind(tree) == TREE_KINDS[rsc.DEF_MENU]
+
     def _tree_kind(self, tree: rsc.Tree) -> str:
         if self.names and tree.index in self.names.tree_types:
             return TREE_KINDS.get(self.names.tree_types[tree.index], '')
         if dialogs.menu_parts(tree) is not None:              # Aufbau einer Menüleiste
-            return 'Menü'
+            return TREE_KINDS[rsc.DEF_MENU]
         return ''
 
     def _group_title(self, g: rsc.Group) -> str:
@@ -1045,24 +1076,27 @@ class Viewer(QMainWindow):
         self._repaint_views()
 
     def _repaint_views(self):
-        self.table.viewport().update()
-        self.dialogs_table.viewport().update()
-        self.strings_table.viewport().update()
+        for t in (self.table, self.menus_table, self.dialogs_table, self.strings_table):
+            t.viewport().update()
 
     def set_screen(self, index: int):
         self.screen_key = self.screen_box.itemData(index)
         self.settings.setValue('screen', self.screen_key)
-        self.rebuild('strings', 'trees', 'dialogs')
+        self.rebuild('strings', 'trees', 'menus', 'dialogs')
 
     def set_dialog_planes(self, index: int):
-        self.dialog_planes = self.depth_box.itemData(index)
+        self.dialog_planes = DIALOG_PLANES[index]
         self.settings.setValue('dialogPlanes', self.dialog_planes)
-        self.rebuild('dialogs')
+        for box in self.depth_boxes:           # beide Auswahlfelder gleich halten
+            box.blockSignals(True)
+            box.setCurrentIndex(index)
+            box.blockSignals(False)
+        self.rebuild('menus', 'dialogs')
 
     def set_threed(self, on: bool):
         self.threed = on
         self.settings.setValue('threed', on)
-        self.rebuild('strings', 'dialogs')
+        self.rebuild('strings', 'menus', 'dialogs')
 
     def set_selected(self, on: bool):
         self.selected = on
