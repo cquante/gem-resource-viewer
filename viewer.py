@@ -46,7 +46,7 @@ BACKGROUNDS = {
     'white': 'Weiß',
     'gray': 'Grau',
     'black': 'Schwarz',
-    'desktop': 'Desktop (Grün)',
+    'desktop': 'Desktop-Raster',
 }
 
 TABS = ('images', 'trees', 'dialogs', 'strings')    # Reihenfolge der Reiter
@@ -117,8 +117,12 @@ class BitmapView(QWidget):
 
     def __init__(self, rendered: render.Rendered | None, zoom: int, viewer: Viewer, context: str,
                  with_background: bool = True, zoom_y: int | None = None,
-                 size: tuple[int, int] | None = None, factory=None, on_click=None):
-        """Entweder `rendered` oder `size` + `factory` (zeichnet erst beim ersten Anzeigen)."""
+                 size: tuple[int, int] | None = None, factory=None, on_click=None,
+                 bg_planes: int | None = None):
+        """
+        Entweder `rendered` oder `size` + `factory` (zeichnet erst beim ersten Anzeigen).
+        bg_planes: Ebenenzahl für das Desktop-Raster (ohne Angabe: gewählte Bildschirmart).
+        """
         super().__init__()
         self.r = rendered
         self.factory = factory
@@ -128,6 +132,7 @@ class BitmapView(QWidget):
         self.viewer = viewer
         self.context = context
         self.with_background = with_background
+        self.bg_planes = bg_planes
         self.image = to_qimage(rendered) if rendered is not None else None
         w, h = (rendered.w, rendered.h) if rendered is not None else size
         self.setFixedSize(w * self.zoom, h * self.zoom_y)
@@ -144,7 +149,7 @@ class BitmapView(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         if self.with_background:
-            self.viewer.paint_background(p, self.rect())
+            self.viewer.paint_background(p, self.rect(), self)
         if self.ensure():
             p.drawImage(self.rect(), self.image)  # ohne Glättung: harte Pixelkanten
 
@@ -203,7 +208,8 @@ class Cell(QWidget):
         if r is None:
             lay.addWidget(QLabel(f'{planes} Ebenen:\nnicht darstellbar'))
         else:
-            lay.addWidget(BitmapView(r, zoom, viewer, context), alignment=Qt.AlignmentFlag.AlignLeft)
+            lay.addWidget(BitmapView(r, zoom, viewer, context, bg_planes=planes),
+                          alignment=Qt.AlignmentFlag.AlignLeft)
 
         if viewer.split:
             grid = QGridLayout()
@@ -258,6 +264,7 @@ class Viewer(QMainWindow):
         self.def_warning: str | None = None
 
         self._checker = self._make_checker()
+        self._raster_cache: dict[tuple, QPixmap] = {}
         self.setWindowTitle(APP_NAME)
         self.setAcceptDrops(True)
         self._build_ui()
@@ -440,14 +447,37 @@ class Viewer(QMainWindow):
         p.end()
         return tile
 
-    def paint_background(self, p: QPainter, rect):
+    def paint_background(self, p: QPainter, rect, view: BitmapView):
         bg = self.background
         if bg == 'checker':
             p.drawTiledPixmap(rect, self._checker)
         elif bg == 'desktop':
-            p.fillRect(rect, QColor(render.pen_rgb(self.pal, 3)))    # VDI GREEN
+            p.drawTiledPixmap(rect, self._desktop_raster(view))
         else:
             p.fillRect(rect, QColor({'white': '#ffffff', 'gray': '#808080', 'black': '#000000'}[bg]))
+
+    def _desktop_raster(self, view: BitmapView) -> QPixmap:
+        """
+        Desktop-Hintergrund von EmuTOS (desk/deskapp.c, INF_Q1/Q3/Q5_DEFAULT): Füllmuster 4
+        (50-%-Schachbrett) in Schwarz bei 1 Ebene, sonst in Grün, mit gr_rect im Modus REPLACE
+        gezeichnet – die übrigen Pixel sind weiß. Ein Rasterpunkt je Bildpixel, damit man sieht,
+        wie das Raster mit den Maskenrändern der Icons zusammenwirkt.
+        """
+        planes = view.bg_planes or self.screen_mode.planes
+        hp = render.hw_palette(self.pal, planes)
+        pen = objdraw.BLACK if planes == 1 else objdraw.GREEN
+        fg = hp[render.vdi_to_hw(pen, planes)]
+        white = hp[0]
+        key = (view.zoom, view.zoom_y, fg, white)
+        tile = self._raster_cache.get(key)
+        if tile is None:
+            img = QImage(2, 2, QImage.Format.Format_RGB32)
+            for y in range(2):
+                for x in range(2):       # DITHER[3]: 0xAAAA / 0x5555 – gesetzt, wenn x + y gerade
+                    img.setPixel(x, y, 0xFF000000 | (fg if (x + y) % 2 == 0 else white))
+            img = img.scaled(2 * view.zoom, 2 * view.zoom_y)   # ohne Glättung
+            tile = self._raster_cache[key] = QPixmap.fromImage(img)
+        return tile
 
     def show_status(self, text: str):
         self.statusBar().showMessage(text)
