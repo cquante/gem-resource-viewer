@@ -8,6 +8,10 @@ Nachgebildet ist die Darstellung durch das AES (EmuTOS aes/gemgraf.c, gr_gicon):
                 Ausgewählt: sel_data/sel_mask, falls vorhanden, sonst wird die
                 Maske mit einem Schachbrettraster schwarz abgedunkelt.
   - BITBLK:     gesetzte Bits in bi_color, der Rest bleibt transparent.
+  - Zeichen:    ib_char wird mit der 6×6-Systemschrift in der Vordergrundfarbe
+                eingezeichnet (MD_TRANS), Zellecke bei (ib_xchar, ib_ychar).
+                Ausgewählt: in der Hintergrundfarbe, weil das AES die Farben
+                vor dem Zeichnen des Zeichens vertauscht.
 """
 
 from __future__ import annotations
@@ -15,8 +19,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
+import font6x6
 from palettes import VDI_NAMES, VDI_TO_HW
-from rsc import Bitmap, Item, Variant
+from rsc import Bitmap, Item, Variant, atari_chr
 
 BLACK = 1          # VDI-Farbstift
 WHITE_RGB, BLACK_RGB = 0xFFFFFF, 0x000000
@@ -60,15 +65,47 @@ def pen_name(pen: int) -> str:
     return f'VDI {pen} ({VDI_NAMES[pen & 15]})'
 
 
-def render(item: Item, planes: int, pal: tuple[int, ...], selected: bool = False) -> Rendered | None:
+def render(item: Item, planes: int, pal: tuple[int, ...], selected: bool = False,
+           draw_char: bool = True) -> Rendered | None:
     v = item.variants.get(planes)
     if v is None:
         return None
     if item.kind == 'image':
         return _render_bitblk(item, v, pal)
-    if v.mono or item.kind == 'icon':
-        return _render_mono_icon(item, v, pal, selected)
-    return _render_colour_icon(item, v, pal, selected)
+    mono = v.mono or item.kind == 'icon'
+    r = _render_mono_icon(item, v, pal, selected) if mono else _render_colour_icon(item, v, pal, selected)
+    if r is not None and draw_char and item.char:
+        pen = item.bg if selected else item.fg
+        rgb = pen_rgb(pal, pen) if mono else hw_palette(pal, v.planes)[vdi_to_hw(pen, v.planes)]
+        _draw_char(r, item, pen, rgb)
+    return r
+
+
+def char_pixels(item: Item, w: int, h: int) -> set[int]:
+    """Pixelindizes (y*w+x) des Icon-Zeichens, auf das Bild beschnitten."""
+    out = set()
+    base = item.char * font6x6.HEIGHT
+    for gy in range(font6x6.HEIGHT):
+        bits = font6x6.GLYPHS[base + gy]
+        y = item.ychar + gy
+        for gx in range(font6x6.WIDTH):
+            x = item.xchar + gx
+            if bits & (0x80 >> gx) and 0 <= x < w and 0 <= y < h:
+                out.add(y * w + x)
+    return out
+
+
+def _draw_char(r: Rendered, item: Item, pen: int, rgb: int) -> None:
+    pixels = char_pixels(item, r.w, r.h)
+    for i in pixels:
+        r.colors[i] = rgb
+    under = r.describe
+    text = f'Zeichen „{atari_chr(item.char)}“ → {pen_name(pen)} {rgb_hex(rgb)}'
+
+    def describe(x: int, y: int) -> str:
+        return text if y * r.w + x in pixels else under(x, y)
+
+    r.describe = describe
 
 
 def _render_bitblk(item: Item, v: Variant, pal) -> Rendered:

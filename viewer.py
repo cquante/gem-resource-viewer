@@ -102,7 +102,7 @@ class Cell(QWidget):
         lay.setContentsMargins(8, 6, 8, 6)
         lay.setSpacing(4)
 
-        r = render.render(item, planes, viewer.pal, viewer.selected)
+        r = render.render(item, planes, viewer.pal, viewer.selected, viewer.draw_char)
         if r is None:
             lay.addWidget(QLabel(f'{planes} Ebenen:\nnicht darstellbar'))
         else:
@@ -147,6 +147,7 @@ class Viewer(QMainWindow):
             self.background = 'checker'
         self.selected = False
         self.split = s.value('split', False, type=bool)
+        self.draw_char = s.value('drawChar', True, type=bool)
 
         self.resource: rsc.Resource | None = None
         self.rsc_path: Path | None = None
@@ -222,6 +223,11 @@ class Viewer(QMainWindow):
         self.sel_box.setToolTip('Bilder im Zustand SELECTED zeigen, wie das AES sie zeichnet')
         self.sel_box.toggled.connect(self.set_selected)
         tb.addWidget(self.sel_box)
+        self.char_box = QCheckBox('Laufwerksbuchstaben')
+        self.char_box.setToolTip('Das Icon-Zeichen (ib_char) wie der Desktop mit der 6×6-Systemschrift einzeichnen')
+        self.char_box.setChecked(self.draw_char)
+        self.char_box.toggled.connect(self.set_draw_char)
+        tb.addWidget(self.char_box)
         self.split_box = QCheckBox('Bitebenen einzeln')
         self.split_box.setToolTip('Unter jedem Bild seine einzelnen Bitebenen und die Maske zeigen')
         self.split_box.setChecked(self.split)
@@ -500,6 +506,11 @@ class Viewer(QMainWindow):
 
     def set_selected(self, on: bool):
         self.selected = on
+        self.rebuild()
+
+    def set_draw_char(self, on: bool):
+        self.draw_char = on
+        self.settings.setValue('drawChar', on)
         self.rebuild()
 
     def set_split(self, on: bool):
