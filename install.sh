@@ -62,6 +62,16 @@ refresh() {
     done
 }
 
+notify_icons() {
+    # Laufende KDE-Programme merken sich, wenn sie ein Icon nicht gefunden haben, und suchen
+    # es nicht erneut. Ohne dieses Signal (wie KIconLoader::emitChange) fehlt das Icon im
+    # Startmenü womöglich bis zur nächsten Anmeldung.
+    if have dbus-send && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+        dbus-send --session --type=signal /KIconLoader \
+            org.kde.KIconLoader.iconChanged int32:0 >/dev/null 2>&1 || true
+    fi
+}
+
 rsc_mime_type() {
     # MIME-Typ, den das System für *.rsc kennt (leer, wenn keiner oder nur ein allgemeiner)
     local probe mime
@@ -110,6 +120,7 @@ uninstall() {
         rm -f "$MIME_PACKAGE"
     fi
     refresh
+    notify_icons
     say "Fertig. Das Programmverzeichnis $ROOT_DIR bleibt unverändert."
 }
 
@@ -223,6 +234,7 @@ EOF
         say "  Standard für .rsc bleibt $old; mit --set-default wird der Viewer eingetragen."
     fi
     refresh
+    notify_icons
 
     case ":$PATH:" in
         *":$BIN_DIR:"*) ;;
