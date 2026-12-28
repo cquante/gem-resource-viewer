@@ -1510,13 +1510,10 @@ class Viewer(QMainWindow):
         progress.setValue(len(views))
         self.settings.setValue('exportDir', str(folder))
         message = f'{plural(written, "PNG-Datei", "PNG-Dateien")} gespeichert in {folder}'
-        self.statusBar().showMessage(message, 8000)
-        if ask:
-            if failed:
-                QMessageBox.warning(self, 'Alle exportieren', f'{message}.\n\nNicht geschrieben: {", ".join(failed[:10])}'
-                                    + (' …' if len(failed) > 10 else ''))
-            else:
-                QMessageBox.information(self, 'Alle exportieren', message + '.')
+        self.statusBar().showMessage(message, 8000)          # Erfolg nur in der Statuszeile
+        if ask and failed:
+            QMessageBox.warning(self, 'Alle exportieren', f'{message}.\n\nNicht geschrieben: {", ".join(failed[:10])}'
+                                + (' …' if len(failed) > 10 else ''))
         return written
 
     def copy_image(self, view: BitmapView, as_shown: bool):
@@ -1634,6 +1631,9 @@ class Viewer(QMainWindow):
 def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    # Ohne Desktop-Dateinamen kann KDE die Dateioperationen des Dateidialogs nicht bei seiner
+    # Fortschrittsanzeige anmelden und meldet das auf der Konsole (kf.jobwidgets).
+    app.setDesktopFileName('gem-resource-viewer')
     viewer = Viewer()
     viewer.show()
     args = app.arguments()[1:]
