@@ -1637,6 +1637,7 @@ def main() -> int:
     # Ohne Desktop-Dateinamen kann KDE die Dateioperationen des Dateidialogs nicht bei seiner
     # Fortschrittsanzeige anmelden und meldet das auf der Konsole (kf.jobwidgets).
     app.setDesktopFileName('gem-resource-viewer')
+    app.setWindowIcon(QIcon(str(Path(__file__).with_name('gem-resource-viewer.svg'))))
     viewer = Viewer()
     viewer.show()
     args = app.arguments()[1:]

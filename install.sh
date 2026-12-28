@@ -13,6 +13,7 @@
 #   ~/.local/bin/gem-resource-viewer                        Startbefehl
 #   ~/.local/share/applications/gem-resource-viewer.desktop Startmenü (Grafik), Doppelklick auf .rsc
 #   ~/.local/share/mime/packages/gem-resource-viewer.xml    MIME-Typ für *.rsc, nur falls keiner bekannt ist
+#   ~/.local/share/icons/hicolor/scalable/apps/gem-resource-viewer.svg   Programm-Icon (Verweis)
 # und in ~/.config/mimeapps.list der Viewer als Standardprogramm für .rsc, sofern
 # dort noch keines eingetragen ist.
 
@@ -30,6 +31,8 @@ BIN_DIR=$HOME/.local/bin
 LAUNCHER=$BIN_DIR/$APP_ID
 DESKTOP_FILE=$DATA_HOME/applications/$APP_ID.desktop
 MIME_PACKAGE=$DATA_HOME/mime/packages/$APP_ID.xml
+ICON_SOURCE=$ROOT_DIR/src/$APP_ID.svg
+ICON_LINK=$DATA_HOME/icons/hicolor/scalable/apps/$APP_ID.svg
 MIMEAPPS=$CONFIG_HOME/mimeapps.list
 STATE_DIR=$DATA_HOME/$APP_ID
 PREVIOUS=$STATE_DIR/previous-default          # ersetztes Standardprogramm, für --uninstall
@@ -44,6 +47,9 @@ refresh() {
     fi
     if have update-desktop-database; then
         update-desktop-database "$DATA_HOME/applications" >/dev/null 2>&1 || true
+    fi
+    if have gtk-update-icon-cache && [ -f "$DATA_HOME/icons/hicolor/index.theme" ]; then
+        gtk-update-icon-cache -q "$DATA_HOME/icons/hicolor" >/dev/null 2>&1 || true
     fi
     for k in kbuildsycoca6 kbuildsycoca5; do
         if have "$k"; then
@@ -94,6 +100,9 @@ uninstall() {
         rm -rf "$STATE_DIR"
     fi
     rm -f "$DESKTOP_FILE" "$LAUNCHER"
+    if [ -L "$ICON_LINK" ]; then                 # nur unseren Verweis entfernen
+        rm -f "$ICON_LINK"
+    fi
     if [ -f "$MIME_PACKAGE" ]; then
         rm -f "$MIME_PACKAGE"
     fi
@@ -163,6 +172,15 @@ EOF
         say "  MIME-Typ:       $mime (schon vorhanden)"
     fi
 
+    # Programm-Icon als Verweis ins Programmverzeichnis
+    local icon=image-x-generic
+    if [ -f "$ICON_SOURCE" ]; then
+        mkdir -p "$(dirname "$ICON_LINK")"
+        ln -sfn "$ICON_SOURCE" "$ICON_LINK"
+        icon=$APP_ID
+        say "  Icon:           $ICON_LINK"
+    fi
+
     # Desktop-Datei; der Name passt zu app.setDesktopFileName() in src/viewer.py
     mkdir -p "$(dirname "$DESKTOP_FILE")"
     cat > "$DESKTOP_FILE" <<EOF
@@ -173,7 +191,7 @@ GenericName=Resource-Anzeiger
 Comment=GEM-Resource-Dateien (Atari, EmuTOS) anzeigen: Bäume, Dialoge, Menüs, Icons, Mauszeiger
 Exec="$LAUNCHER" %F
 Path=$ROOT_DIR
-Icon=image-x-generic
+Icon=$icon
 Terminal=false
 Categories=Graphics;Viewer;
 MimeType=$mime;
