@@ -29,6 +29,7 @@ import struct
 from dataclasses import dataclass, field
 
 import render
+from i18n import tr
 from rsc import Bitmap, Item, Resource
 
 NUM_MOUSE_CURSORS = 8          # aes/geminit.c
@@ -67,10 +68,10 @@ class MouseForm:
         """Auffälligkeiten, die das VDI stillschweigend behandelt."""
         out = []
         if self.hot != (self.xhot, self.yhot):
-            out.append(f'Hotspot ({self.xhot}, {self.yhot}): EmuTOS nimmt nur die unteren 4 Bit '
-                       f'→ ({self.hot[0]}, {self.hot[1]})')
+            out.append(tr('Hotspot ({x}, {y}): EmuTOS nimmt nur die unteren 4 Bit → ({hx}, {hy})',
+                          x=self.xhot, y=self.yhot, hx=self.hot[0], hy=self.hot[1]))
         if self.nplanes != 1:
-            out.append(f'mf_nplanes = {self.nplanes}: vorgeschrieben ist 1, EmuTOS wertet es nicht aus')
+            out.append(tr('mf_nplanes = {n}: vorgeschrieben ist 1, EmuTOS wertet es nicht aus', n=self.nplanes))
         return out
 
 
@@ -108,7 +109,8 @@ def find(res: Resource) -> CursorSet | None:
         if b.kind == 'error':
             f.error = b.error
         elif not ok[i]:
-            f.error = f'{b.w // 8} Byte × {b.h} Zeilen statt {CURSOR_WIDTH} × {CURSOR_HEIGHT}: kein Mauszeiger'
+            f.error = tr('{wb} Byte × {hl} Zeilen statt {w} × {h}: kein Mauszeiger',
+                         wb=b.w // 8, hl=b.h, w=CURSOR_WIDTH, h=CURSOR_HEIGHT)
         else:
             # Bitmap.bits liegt immer in Atari-Reihenfolge vor (PC-GEM schon getauscht)
             w = struct.unpack('>5h32H', b.variants[1].data.bits)
@@ -123,19 +125,19 @@ def _load_problems(res: Resource) -> list[str]:
     h = res.header
     out = []
     if res.large:
-        out.append('großes Format (32 Bit): EmuTOS liest nur den Standardkopf')
+        out.append(tr('großes Format (32 Bit): EmuTOS liest nur den Standardkopf'))
     if res.endian.startswith('Little'):
-        out.append('Little-Endian (PC-GEM): EmuTOS liest die Wörter in Atari-Reihenfolge')
+        out.append(tr('Little-Endian (PC-GEM): EmuTOS liest die Wörter in Atari-Reihenfolge'))
     if h['nbb'] != NUM_MOUSE_CURSORS:
-        out.append(f'{h["nbb"]} Bildblöcke statt {NUM_MOUSE_CURSORS} („Wrong number of mouse cursors“)')
+        out.append(tr('{n} Bildblöcke statt {want} („Wrong number of mouse cursors“)', n=h['nbb'], want=NUM_MOUSE_CURSORS))
     if h['rssize'] > CURSOR_RSC_SIZE:
-        out.append(f'rsh_rssize {h["rssize"]} Byte, erlaubt sind {CURSOR_RSC_SIZE} '
-                   '(„Mouse cursor file is too big“)')
+        out.append(tr('rsh_rssize {n} Byte, erlaubt sind {max} („Mouse cursor file is too big“)',
+                      n=h['rssize'], max=CURSOR_RSC_SIZE))
     for i, b in enumerate(res.bitblks[:NUM_MOUSE_CURSORS]):
         if not _is_cursor(b):
-            size = f'{b.w // 8} × {b.h}' if b.kind == 'image' else 'unlesbar'
-            out.append(f'BITBLK {i}: {size} statt {CURSOR_WIDTH} × {CURSOR_HEIGHT} '
-                       '(„Invalid mouse cursor dimensions“)')
+            size = f'{b.w // 8} × {b.h}' if b.kind == 'image' else tr('unlesbar')
+            out.append(tr('BITBLK {i}: {size} statt {w} × {h} („Invalid mouse cursor dimensions“)',
+                          i=i, size=size, w=CURSOR_WIDTH, h=CURSOR_HEIGHT))
     return out
 
 
@@ -170,16 +172,16 @@ def render_form(f: MouseForm, planes: int, pal: tuple[int, ...]) -> render.Rende
         bit = 0x8000 >> x
         parts = []
         if f.data[y] & bit:
-            parts.append('Daten' + (' über Maske' if f.mask[y] & bit else ''))
+            parts.append(tr('Daten über Maske') if f.mask[y] & bit else tr('Daten'))
         elif f.mask[y] & bit:
-            parts.append('Maske')
+            parts.append(tr('Maske'))
         else:
-            parts.append('durchsichtig')
+            parts.append(tr('durchsichtig'))
         reg = regs[y * SIZE + x]
         if reg is not None:
             parts.append(f'Register {reg} ({render.rgb_hex(hp[reg])})')
         if (x, y) == f.hot:
-            parts.append('Hotspot')
+            parts.append(tr('Hotspot'))
         return ' · '.join(parts)
 
     return render.Rendered(SIZE, SIZE, colors, describe)

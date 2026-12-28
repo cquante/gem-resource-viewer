@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
+from i18n import tr
+
 G_IMAGE, G_ICON, G_CICON = 23, 31, 33
 INDIRECT = 0x0100
 
@@ -254,7 +256,7 @@ class Reader:
 
     def check(self, o: int, n: int) -> None:
         if o < 0 or o + n > self.len:
-            raise RscError(f'Zugriff außerhalb der Datei (Offset {hexoff(o)}, {n} Byte)')
+            raise RscError(tr('Zugriff außerhalb der Datei (Offset {o}, {n} Byte)', o=hexoff(o), n=n))
 
     def b(self, o: int) -> int:
         self.check(o, 1)
@@ -289,7 +291,7 @@ class Reader:
         self.check(o, 1)
         end = self.data.find(b'\0', o, o + limit)
         if end < 0:
-            raise RscError(f'Zeichenkette bei {hexoff(o)} ohne Ende (NUL) innerhalb von {limit} Byte')
+            raise RscError(tr('Zeichenkette bei {o} ohne Ende (NUL) innerhalb von {n} Byte', o=hexoff(o), n=limit))
         return self.data[o:end]
 
     def bitmap(self, o: int, w: int, h: int, stride: int, planes: int) -> Bitmap:
@@ -321,14 +323,14 @@ def _read_header(r: Reader) -> dict[str, int]:
 def _header_problems(h: dict[str, int], size: int) -> list[str]:
     p = []
     if h['vrsn'] & ~0x0007:
-        p.append(f"unbekannte Version {hexoff(h['vrsn'])}")
+        p.append(tr('unbekannte Version {v}', v=hexoff(h['vrsn'])))
     if h['rssize'] > size:
-        p.append(f"rsh_rssize ({h['rssize']}) größer als die Datei ({size})")
+        p.append(tr('rsh_rssize ({n}) größer als die Datei ({size})', n=h['rssize'], size=size))
     for off, cnt, sz in (('object', 'nobs', SIZEOF_OBJECT), ('tedinfo', 'nted', SIZEOF_TEDINFO),
                          ('iconblk', 'nib', SIZEOF_ICONBLK), ('bitblk', 'nbb', SIZEOF_BITBLK),
                          ('trindex', 'ntree', 4), ('frstr', 'nstring', 4), ('frimg', 'nimages', 4)):
         if h[off] > size or h[off] + h[cnt] * sz > size:
-            p.append(f'rsh_{off} + rsh_{cnt} liegt außerhalb der Datei')
+            p.append(tr('rsh_{off} + rsh_{cnt} liegt außerhalb der Datei', off=off, cnt=cnt))
     return p
 
 
@@ -375,9 +377,9 @@ def _iconblk_fields(r: Reader, o: int) -> dict[str, int]:
 def _icon_stride(ib: dict[str, int], warnings: list[str], what: str) -> int:
     w, h = ib['wicon'], ib['hicon']
     if not (0 < w <= 1024 and 0 < h <= 1024):
-        raise RscError(f'unplausible Icongröße {w}×{h}')
+        raise RscError(tr('unplausible Icongröße {w}×{h}', w=w, h=h))
     if w % 16:
-        warnings.append(f'{what}: Breite {w} ist kein Vielfaches von 16')
+        warnings.append(tr('{what}: Breite {w} ist kein Vielfaches von 16', what=what, w=w))
     return (w + 15) // 16 * 2
 
 
@@ -390,7 +392,7 @@ def _icon_attrs(ib: dict[str, int]) -> dict:
 def _parse_bitblk(r: Reader, o: int) -> dict:
     pdata, wb, hl = r.l(o), r.w(o + 4), r.w(o + 6)
     if not (0 < wb <= 256 and 0 < hl <= 2048):
-        raise RscError(f'unplausible Bildgröße {wb} Byte × {hl} Zeilen')
+        raise RscError(tr('unplausible Bildgröße {wb} Byte × {hl} Zeilen', wb=wb, hl=hl))
     return dict(kind='image', offset=o, w=wb * 8, h=hl, color=r.w(o + 12) & 15,
                 variants={1: Variant(1, r.bitmap(pdata, wb * 8, hl, wb, 1))})
 
@@ -416,7 +418,7 @@ def _parse_cicons(r: Reader, h: dict[str, int], warnings: list[str]) -> list[dic
     """
     ext = h['rssize']
     if ext + 8 > r.len:
-        warnings.append('Erweitertes Format angekündigt, aber keine Erweiterungstabelle vorhanden')
+        warnings.append(tr('Erweitertes Format angekündigt, aber keine Erweiterungstabelle vorhanden'))
         return []
     table = r.l(ext + 4)
     if table in (0, 0xFFFFFFFF):
@@ -426,17 +428,17 @@ def _parse_cicons(r: Reader, h: dict[str, int], warnings: list[str]) -> list[dic
     while r.l(table + 4 * n) != 0xFFFFFFFF:
         n += 1
         if n > 4096:
-            raise RscError('CICONBLK-Tabelle ohne Endekennung (-1L)')
+            raise RscError(tr('CICONBLK-Tabelle ohne Endekennung (-1L)'))
 
     icons = []
     p = table + 4 * (n + 1)
     for i in range(n):
-        what = f'Farb-Icon {i}'
+        what = tr('Farb-Icon {i}', i=i)
         start = p
         ib = _iconblk_fields(r, p)
         nres = r.l(p + SIZEOF_ICONBLK)
         if nres > 32:
-            raise RscError(f'{what}: unplausible Anzahl Farbstufen ({nres})')
+            raise RscError(tr('{what}: unplausible Anzahl Farbstufen ({n})', what=what, n=nres))
         stride = _icon_stride(ib, warnings, what)
         w, hh = ib['wicon'], ib['hicon']
         pb = stride * hh                                     # Byte pro Ebene
@@ -452,7 +454,7 @@ def _parse_cicons(r: Reader, h: dict[str, int], warnings: list[str]) -> list[dic
             planes = r.w(p)
             has_sel = r.l(p + 10) != 0
             if not 1 <= planes <= 32:
-                raise RscError(f'{what}: unplausible Ebenenzahl {planes}')
+                raise RscError(tr('{what}: unplausible Ebenenzahl {n}', what=what, n=planes))
             p += SIZEOF_CICON
             v = Variant(planes, r.bitmap(p, w, hh, stride, planes),
                         r.bitmap(p + planes * pb, w, hh, stride, 1))
@@ -464,8 +466,8 @@ def _parse_cicons(r: Reader, h: dict[str, int], warnings: list[str]) -> list[dic
             # Ein echtes 1-Ebenen-CICON ersetzt das Mono-Ersatzicon, denn das würde das AES nehmen.
             old = variants.get(planes)
             if old is not None and not old.mono:
-                warnings.append(f'{what}: Farbstufe mit {planes} Ebenen doppelt vorhanden, '
-                                f'nur die erste wird gezeigt')
+                warnings.append(tr('{what}: Farbstufe mit {n} Ebenen doppelt vorhanden, nur die erste wird gezeigt',
+                                   what=what, n=planes))
             else:
                 variants[planes] = v
 
@@ -512,7 +514,7 @@ def _build_tree(objects: list[Object], root: int, t: int, assigned: set[int], li
 def parse(data: bytes) -> Resource:
     size = len(data)
     if size < 36:
-        raise RscError('Datei zu kurz für einen RSC-Header (36 Byte)')
+        raise RscError(tr('Datei zu kurz für einen RSC-Header (36 Byte)'))
 
     candidates = []
     for little in (False, True):
@@ -526,7 +528,7 @@ def parse(data: bytes) -> Resource:
     try:
         r, h, _ = next(c for c in candidates if not c[2])
     except StopIteration:
-        raise RscError('Kein gültiger RSC-Header: ' + '; '.join(candidates[0][2])) from None
+        raise RscError(tr('Kein gültiger RSC-Header: {why}', why='; '.join(candidates[0][2]))) from None
 
     warnings: list[str] = []
     extended = bool(h['vrsn'] & 4)
@@ -540,14 +542,14 @@ def parse(data: bytes) -> Resource:
         ext = h['rssize']
         if ext + 8 <= size and r.l(ext) == size:
             extended = True
-            warnings.append('Farb-Icon-Erweiterung vorhanden, obwohl rsh_vrsn sie nicht ankündigt')
+            warnings.append(tr('Farb-Icon-Erweiterung vorhanden, obwohl rsh_vrsn sie nicht ankündigt'))
 
     cicons: list[dict] = []
     if extended:
         try:
             cicons = _parse_cicons(r, h, warnings)
         except RscError as e:
-            warnings.append(f'Farb-Icons konnten nicht gelesen werden: {e}')
+            warnings.append(tr('Farb-Icons konnten nicht gelesen werden: {e}', e=e))
 
     for obj in objects:
         _decode_object(r, obj)
@@ -563,10 +565,10 @@ def parse(data: bytes) -> Resource:
             return _parse_bitblk(r, spec)
         if obj.type == G_ICON:
             used_iconblk.add(spec)
-            return _parse_iconblk(r, spec, warnings, f'Objekt {obj.index}')
+            return _parse_iconblk(r, spec, warnings, tr('Objekt {n}', n=obj.index))
         # G_CICON: ob_spec ist der Index in die CICONBLK-Tabelle
         if spec >= len(cicons):
-            raise RscError(f'verweist auf Farb-Icon {spec}, vorhanden sind {len(cicons)}')
+            raise RscError(tr('verweist auf Farb-Icon {n}, vorhanden sind {count}', n=spec, count=len(cicons)))
         used_cicon.add(spec)
         return cicons[spec]
 
@@ -587,15 +589,15 @@ def parse(data: bytes) -> Resource:
 
     # Bäume in der Reihenfolge von rsh_trindex
     for t in range(h['ntree']):
-        group = Group('tree', f'Baum {t}', index=t)
+        group = Group('tree', tr('Baum {n}', n=t), index=t)
         groups.append(group)
         tree = Tree(t)
         trees.append(tree)
         root_off = r.l(h['trindex'] + 4 * t)
         rel = root_off - h['object']
         if rel < 0 or rel % SIZEOF_OBJECT or rel // SIZEOF_OBJECT >= h['nobs']:
-            group.error = tree.error = f'Wurzelobjekt bei {hexoff(root_off)} ist kein gültiges Objekt'
-            warnings.append(f'Baum {t}: {group.error}')
+            group.error = tree.error = tr('Wurzelobjekt bei {o} ist kein gültiges Objekt', o=hexoff(root_off))
+            warnings.append(tr('Baum {n}: {error}', n=t, error=group.error))
             continue
         root = rel // SIZEOF_OBJECT
         members = _build_tree(objects, root, t, assigned, linked)
@@ -619,9 +621,9 @@ def parse(data: bytes) -> Resource:
     if orphans:
         items = []
         for o in orphans:
-            o.item = make_item(Item(f'Objekt {o.index}', OBJ_TYPES[o.type]), lambda o=o: image_for_object(o))
+            o.item = make_item(Item(tr('Objekt {n}', n=o.index), OBJ_TYPES[o.type]), lambda o=o: image_for_object(o))
             items.append(o.item)
-        groups.append(Group('orphans', 'Objekte außerhalb aller Bäume', items))
+        groups.append(Group('orphans', tr('Objekte außerhalb aller Bäume'), items))
 
     # Freie Bilder
     if h['nimages']:
@@ -629,8 +631,8 @@ def parse(data: bytes) -> Resource:
             o = r.l(h['frimg'] + 4 * i)
             used_bitblk.add(o)
             return _parse_bitblk(r, o)
-        groups.append(Group('free', 'Freie Bilder', [
-            make_item(Item(f'Bild {i}', 'BITBLK'), lambda i=i: free_image(i))
+        groups.append(Group('free', tr('Freie Bilder'), [
+            make_item(Item(tr('Bild {n}', n=i), 'BITBLK'), lambda i=i: free_image(i))
             for i in range(h['nimages'])]))
 
     # Bildblöcke, auf die nichts verweist
@@ -648,7 +650,7 @@ def parse(data: bytes) -> Resource:
         if i not in used_cicon:
             unref.append(make_item(Item(f'CICONBLK {i}', 'CICONBLK'), lambda c=c: c))
     if unref:
-        groups.append(Group('unref', 'Nicht referenzierte Bildblöcke', unref))
+        groups.append(Group('unref', tr('Nicht referenzierte Bildblöcke'), unref))
 
     planes = {1}
     for g in groups:
@@ -663,7 +665,7 @@ def parse(data: bytes) -> Resource:
             o = r.l(h['frstr'] + 4 * i)
             strings.append(FreeString(i, o, r.cstr(o)))
         except RscError as e:
-            warnings.append(f'Freier String {i}: {e}')
+            warnings.append(tr('Freier String {n}: {e}', n=i, e=e))
             strings.append(FreeString(i, o, b'', str(e)))
 
     # Alle BITBLKs in der Reihenfolge der Tabelle (so nummeriert sie z. B. EmuTOS
@@ -709,7 +711,7 @@ def parse_def(data: bytes, what: str = 'DEF') -> DefNames:
     r = Reader(data, little=False)
     count = r.w(0)
     if count * 16 > r.len:
-        raise RscError(f'{what}-Datei: Anzahl der Einträge passt nicht zur Dateigröße')
+        raise RscError(tr('{what}-Datei: Anzahl der Einträge passt nicht zur Dateigröße', what=what))
     names = DefNames({}, {})
     for i in range(count):
         e = 2 + i * 16
@@ -741,7 +743,7 @@ def parse_dfn(data: bytes) -> DefNames:
     r = Reader(data, little=True)
     count = r.w(0)
     if count * 14 > r.len:
-        raise RscError('DFN-Datei: Anzahl der Einträge passt nicht zur Dateigröße')
+        raise RscError(tr('{what}-Datei: Anzahl der Einträge passt nicht zur Dateigröße', what='DFN'))
     names = DefNames({}, {})
     for i in range(count):
         e = i * 14
@@ -775,10 +777,10 @@ def parse_hrd(data: bytes) -> DefNames:
     """
     r = Reader(data, little=False)
     if r.len < 8:
-        raise RscError('HRD-Datei: zu kurz für den Kopf (8 Byte)')
+        raise RscError(tr('HRD-Datei: zu kurz für den Kopf (8 Byte)'))
     version = r.w(0)
     if version != 1:
-        raise RscError(f'HRD-Datei: unbekannte Version {version}')
+        raise RscError(tr('HRD-Datei: unbekannte Version {v}', v=version))
     names = DefNames({}, {})
     pos = 8
     while pos + 6 <= r.len:
@@ -824,7 +826,7 @@ def parse_rso(data: bytes) -> DefNames:
     """
     r = Reader(data, little=False)
     if r.len < 10 or r.l(0) != RSO_MAGIC:
-        raise RscError('RSO-Datei: Kennung „RSOH“ fehlt')
+        raise RscError(tr('RSO-Datei: Kennung „RSOH“ fehlt'))
     version = r.w(8)
     pos = 262 if version == 1 else r.l(4)
     names = DefNames({}, {})
@@ -873,12 +875,11 @@ def parse_rso(data: bytes) -> DefNames:
                 if name:
                     names.images[index] = name
             else:
-                names.warnings.append(f'RSO-Datei: Einträge der Art {kind}'
-                                      + (' (BubbleGEM)' if kind >= RT_BUBBLEMORE else '')
-                                      + ' sind nicht bekannt; der Rest wurde nicht gelesen')
+                names.warnings.append(tr('RSO-Datei: Einträge der Art {kind} sind nicht bekannt; der Rest wurde nicht gelesen',
+                                         kind=f'{kind} (BubbleGEM)' if kind >= RT_BUBBLEMORE else kind))
                 break
     except RscError:
-        names.warnings.append('RSO-Datei endet vorzeitig; gelesen wurde, was vollständig war')
+        names.warnings.append(tr('RSO-Datei endet vorzeitig; gelesen wurde, was vollständig war'))
     return names
 
 
@@ -897,7 +898,7 @@ def parse_rsm(data: bytes) -> DefNames:
     """
     lines = data.replace(b'\r', b'').split(b'\n')
     if not lines or not lines[0].startswith(b'ResourceMaster'):
-        raise RscError('RSM-Datei: erste Zeile „ResourceMaster …“ fehlt')
+        raise RscError(tr('RSM-Datei: erste Zeile „ResourceMaster …“ fehlt'))
     names = DefNames({}, {})
     tree = None
     unknown: set[str] = set()
@@ -921,9 +922,9 @@ def parse_rsm(data: bytes) -> DefNames:
             elif tag not in 'CNRMcF':
                 unknown.add(tag)
         except (ValueError, IndexError):
-            names.warnings.append(f'RSM-Datei: Zeile nicht lesbar: {atari_decode(line[:40])}')
+            names.warnings.append(tr('RSM-Datei: Zeile nicht lesbar: {line}', line=atari_decode(line[:40])))
     if unknown:
-        names.warnings.append(f'RSM-Datei: Zeilen der Art {", ".join(sorted(unknown))} nicht ausgewertet')
+        names.warnings.append(tr('RSM-Datei: Zeilen der Art {kinds} nicht ausgewertet', kinds=', '.join(sorted(unknown))))
     return names
 
 

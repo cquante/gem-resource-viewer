@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from fonts import FONT_6X6
+from i18n import tr
 from palettes import VDI_NAMES, VDI_TO_HW
 from rsc import Bitmap, Item, Variant, atari_chr
 
@@ -102,7 +103,7 @@ def _draw_char(r: Rendered, item: Item, pen: int, rgb: int) -> None:
     for i in pixels:
         r.colors[i] = rgb
     under = r.describe
-    text = f'Zeichen „{atari_chr(item.char)}“ → {pen_name(pen)} {rgb_hex(rgb)}'
+    text = tr('Zeichen „{c}“ → {pen} {rgb}', c=atari_chr(item.char), pen=pen_name(pen), rgb=rgb_hex(rgb))
 
     def describe(x: int, y: int) -> str:
         return text if y * r.w + x in pixels else under(x, y)
@@ -118,8 +119,8 @@ def _render_bitblk(item: Item, v: Variant, pal) -> Rendered:
 
     def describe(x: int, y: int) -> str:
         if d[y * w + x]:
-            return f'Bit 1 → {pen_name(item.color)} {rgb_hex(col)}'
-        return 'Bit 0 → transparent'
+            return tr('Bit 1 → {pen} {rgb}', pen=pen_name(item.color), rgb=rgb_hex(col))
+        return tr('Bit 0 → transparent')
 
     return Rendered(w, v.data.h, colors, describe)
 
@@ -133,12 +134,12 @@ def _render_mono_icon(item: Item, v: Variant, pal, selected: bool) -> Rendered:
 
     def describe(x: int, y: int) -> str:
         i = y * w + x
-        bits = f'Daten {d[i]}, Maske {m[i]}'
+        bits = tr('Daten {d}, Maske {m}', d=d[i], m=m[i])
         if d[i]:
-            return f'{bits} → Vordergrund {pen_name(fg)} {rgb_hex(fgc)}'
+            return bits + tr(' → Vordergrund {pen} {rgb}', pen=pen_name(fg), rgb=rgb_hex(fgc))
         if m[i]:
-            return f'{bits} → Hintergrund {pen_name(bg)} {rgb_hex(bgc)}'
-        return f'{bits} → transparent'
+            return bits + tr(' → Hintergrund {pen} {rgb}', pen=pen_name(bg), rgb=rgb_hex(bgc))
+        return bits + tr(' → transparent')
 
     return Rendered(w, v.data.h, colors, describe)
 
@@ -170,14 +171,14 @@ def _render_colour_icon(item: Item, v: Variant, pal, selected: bool) -> Rendered
         i = y * w + x
         val = vals[i]
         if val is None:
-            return 'außerhalb der Maske → transparent'
-        txt = f'Wert {val} → {rgb_hex(hp[val])}'
+            return tr('außerhalb der Maske → transparent')
+        txt = tr('Wert {v} → {rgb}', v=val, rgb=rgb_hex(hp[val]))
         if not m[i]:
-            txt += ' (Daten außerhalb der Maske)'
+            txt += tr(' (Daten außerhalb der Maske)')
         elif darken and (x + y) & 1:
-            txt += ' (Abdunkelung „ausgewählt“)'
+            txt += tr(' (Abdunkelung „ausgewählt“)')
         elif val == bg_hw and not d[i]:
-            txt += ' (Maske, Hintergrund)'
+            txt += tr(' (Maske, Hintergrund)')
         return txt + (' · sel_data' if use_sel else '')
 
     return Rendered(w, h, colors, describe)
@@ -190,9 +191,9 @@ def planes_of(item: Item, planes: int, selected: bool = False) -> list[tuple[str
         return []
     use_sel = selected and v.sel_data is not None
     data, mask = (v.sel_data, v.sel_mask) if use_sel else (v.data, v.mask)
-    out = [(f'E{p}' if data.planes > 1 else 'Daten', data.plane(p)) for p in range(data.planes)]
+    out = [(tr('E{n}', n=p) if data.planes > 1 else tr('Daten'), data.plane(p)) for p in range(data.planes)]
     if mask is not None:
-        out.append(('Maske', mask))
+        out.append((tr('Maske'), mask))
     return out
 
 

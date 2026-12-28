@@ -15,41 +15,42 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from i18n import N_, quote, tr
 from rsc import (HEADER_FIELDS, INDIRECT, SIZEOF_BITBLK, SIZEOF_ICONBLK, SIZEOF_OBJECT,
                  SIZEOF_TEDINFO, STRING_TYPES, TEXT_TYPES, Reader, Resource, RscError, atari_chr)
 
 # Kategorien in der Reihenfolge der Legende, mit Farbe für den Balken
 CATEGORIES = {
-    'header': ('Kopf', 0x404040),
-    'struct': ('Strukturen', 0x3070C0),
-    'index': ('Indextabellen', 0x60A0E0),
-    'string': ('Strings', 0x40A040),
-    'image': ('Bilddaten', 0xD08020),
-    'cicon': ('Farb-Icons', 0xC04080),
-    'ext': ('Erweiterung', 0x8060C0),
-    'pad': ('Füllbyte', 0xB0B0B0),
-    'unused': ('ungenutzt', 0xE03030),
+    'header': (N_('Kopf'), 0x404040),
+    'struct': (N_('Strukturen'), 0x3070C0),
+    'index': (N_('Indextabellen'), 0x60A0E0),
+    'string': (N_('Strings'), 0x40A040),
+    'image': (N_('Bilddaten'), 0xD08020),
+    'cicon': (N_('Farb-Icons|Kategorie'), 0xC04080),
+    'ext': (N_('Erweiterung'), 0x8060C0),
+    'pad': (N_('Füllbyte'), 0xB0B0B0),
+    'unused': (N_('ungenutzt'), 0xE03030),
 }
 
 HEADER_MEANING = {
-    'vrsn': 'Version',
-    'object': 'Beginn der Objekte',
-    'tedinfo': 'Beginn der TEDINFOs',
-    'iconblk': 'Beginn der ICONBLKs',
-    'bitblk': 'Beginn der BITBLKs',
-    'frstr': 'Beginn des Index der freien Strings',
-    'string': 'Beginn der Strings',
-    'imdata': 'Beginn der Bilddaten',
-    'frimg': 'Beginn des Index der freien Bilder',
-    'trindex': 'Beginn des Baumindex',
-    'nobs': 'Anzahl Objekte',
-    'ntree': 'Anzahl Bäume',
-    'nted': 'Anzahl TEDINFOs',
-    'nib': 'Anzahl ICONBLKs',
-    'nbb': 'Anzahl BITBLKs',
-    'nstring': 'Anzahl freier Strings',
-    'nimages': 'Anzahl freier Bilder',
-    'rssize': 'Größe der Resource (ohne Erweiterung)',
+    'vrsn': N_('Version'),
+    'object': N_('Beginn der Objekte'),
+    'tedinfo': N_('Beginn der TEDINFOs'),
+    'iconblk': N_('Beginn der ICONBLKs'),
+    'bitblk': N_('Beginn der BITBLKs'),
+    'frstr': N_('Beginn des Index der freien Strings'),
+    'string': N_('Beginn der Strings'),
+    'imdata': N_('Beginn der Bilddaten'),
+    'frimg': N_('Beginn des Index der freien Bilder'),
+    'trindex': N_('Beginn des Baumindex'),
+    'nobs': N_('Anzahl Objekte'),
+    'ntree': N_('Anzahl Bäume'),
+    'nted': N_('Anzahl TEDINFOs'),
+    'nib': N_('Anzahl ICONBLKs'),
+    'nbb': N_('Anzahl BITBLKs'),
+    'nstring': N_('Anzahl freier Strings'),
+    'nimages': N_('Anzahl freier Bilder'),
+    'rssize': N_('Größe der Resource (ohne Erweiterung)'),
 }
 
 
@@ -84,7 +85,7 @@ class Region:
 
     @property
     def name(self) -> str:
-        return CATEGORIES[self.cat][0]
+        return tr(CATEGORIES[self.cat][0])
 
 
 @dataclass
@@ -105,23 +106,23 @@ def _header(res: Resource) -> list[HeaderField]:
         out.append(HeaderField('rsh_vrsn', 0, 2, h['vrsn'], _version(h['vrsn'], True)))
         ev = h['extvrsn']
         chars = bytes((ev >> 8, ev & 0xFF))
-        tag = f' („{chars.decode("latin-1")}“)' if all(0x20 <= c < 0x7F for c in chars) else ''
-        out.append(HeaderField('rsh_extvrsn', 2, 2, ev, f'Kennung des großen Formats{tag}'))
+        tag = f' ({quote(chars.decode("latin-1"))})' if all(0x20 <= c < 0x7F for c in chars) else ''
+        out.append(HeaderField('rsh_extvrsn', 2, 2, ev, tr('Kennung des großen Formats') + tag))
         for i, name in enumerate(HEADER_FIELDS[1:]):
-            out.append(HeaderField(f'rsh_{name}', 4 + 4 * i, 4, h[name], HEADER_MEANING[name]))
+            out.append(HeaderField(f'rsh_{name}', 4 + 4 * i, 4, h[name], tr(HEADER_MEANING[name])))
     else:
         for i, name in enumerate(HEADER_FIELDS):
-            meaning = _version(h['vrsn'], False) if name == 'vrsn' else HEADER_MEANING[name]
+            meaning = _version(h['vrsn'], False) if name == 'vrsn' else tr(HEADER_MEANING[name])
             out.append(HeaderField(f'rsh_{name}', 2 * i, 2, h[name], meaning))
     return out
 
 
 def _version(v: int, large: bool) -> str:
-    parts = ['Version']
+    parts = [tr('Version')]
     if large:
-        parts.append('Bits 0–1 = 3: großes Format (32-Bit-Offsets)')
+        parts.append(tr('Bits 0–1 = 3: großes Format (32-Bit-Offsets)'))
     if v & 4:
-        parts.append('Bit 2: Farb-Icon-Erweiterung')
+        parts.append(tr('Bit 2: Farb-Icon-Erweiterung'))
     return ', '.join(parts)
 
 
@@ -154,26 +155,26 @@ def build(res: Resource, data: bytes) -> FileMap:
             except RscError:
                 pass
 
-    claim(0, 4 + 17 * 4 if res.large else 36, 'header', 'Kopf')
-    for off, cnt, sz, label in (('object', 'nobs', SIZEOF_OBJECT, 'Objekte'),
-                                ('tedinfo', 'nted', SIZEOF_TEDINFO, 'TEDINFOs'),
-                                ('iconblk', 'nib', SIZEOF_ICONBLK, 'ICONBLKs'),
-                                ('bitblk', 'nbb', SIZEOF_BITBLK, 'BITBLKs')):
+    claim(0, 4 + 17 * 4 if res.large else 36, 'header', tr('Kopf'))
+    for off, cnt, sz, label in (('object', 'nobs', SIZEOF_OBJECT, N_('{n} Objekte')),
+                                ('tedinfo', 'nted', SIZEOF_TEDINFO, N_('{n} TEDINFOs')),
+                                ('iconblk', 'nib', SIZEOF_ICONBLK, N_('{n} ICONBLKs')),
+                                ('bitblk', 'nbb', SIZEOF_BITBLK, N_('{n} BITBLKs'))):
         if h[cnt]:
-            claim(h[off], h[off] + h[cnt] * sz, 'struct', f'{h[cnt]} {label}')
-    for off, cnt, label in (('trindex', 'ntree', 'Baumindex'), ('frstr', 'nstring', 'Index freie Strings'),
-                            ('frimg', 'nimages', 'Index freie Bilder')):
+            claim(h[off], h[off] + h[cnt] * sz, 'struct', tr(label, n=h[cnt]))
+    for off, cnt, label in (('trindex', 'ntree', N_('Baumindex ({n})')),
+                            ('frstr', 'nstring', N_('Index freie Strings ({n})')),
+                            ('frimg', 'nimages', N_('Index freie Bilder ({n})'))):
         if h[cnt]:
-            claim(h[off], h[off] + 4 * h[cnt], 'index', f'{label} ({h[cnt]})')
+            claim(h[off], h[off] + 4 * h[cnt], 'index', tr(label, n=h[cnt]))
 
     # Objekte: Strings und INDIRECT-Zeiger
     teds = {h['tedinfo'] + i * SIZEOF_TEDINFO for i in range(h['nted'])}
     for obj in res.objects:
-        where = f'Objekt {obj.index}'
         if obj.flags & INDIRECT:
-            claim(obj.raw_spec, obj.raw_spec + 4, 'index', f'INDIRECT-Zeiger von {where}')
+            claim(obj.raw_spec, obj.raw_spec + 4, 'index', tr('INDIRECT-Zeiger von Objekt {n}', n=obj.index))
         if obj.type in STRING_TYPES and obj.error is None:
-            claim_str(obj.spec, 'string', f'String von {where}')
+            claim_str(obj.spec, 'string', tr('String von Objekt {n}', n=obj.index))
         elif obj.type in TEXT_TYPES and obj.ted is not None:
             teds.add(obj.ted.offset)
 
@@ -181,8 +182,10 @@ def build(res: Resource, data: bytes) -> FileMap:
     for o in sorted(teds):
         try:
             txtlen, tmplen = r.sw(o + 24), r.sw(o + 26)
-            for k, (what, buffer) in enumerate((('Text', txtlen), ('Maske', tmplen), ('Gültigkeit', 0))):
-                claim_str(r.l(o + 4 * k), 'string', f'{what} der TEDINFO bei 0x{o:04X}', buffer)
+            for k, (what, buffer) in enumerate(((N_('Text der TEDINFO bei {o}'), txtlen),
+                                                 (N_('Maske der TEDINFO bei {o}'), tmplen),
+                                                 (N_('Gültigkeit der TEDINFO bei {o}'), 0))):
+                claim_str(r.l(o + 4 * k), 'string', tr(what, o=f'0x{o:04X}'), buffer)
         except RscError:
             pass
 
@@ -194,9 +197,9 @@ def build(res: Resource, data: bytes) -> FileMap:
             w, hh = r.w(o + 22), r.w(o + 24)
             n = (w + 15) // 16 * 2 * hh
             if 0 < n <= 1 << 20:
-                claim(pdata, pdata + n, 'image', f'Daten von ICONBLK {i}')
-                claim(pmask, pmask + n, 'image', f'Maske von ICONBLK {i}')
-            claim_str(ptext, 'string', f'Text von ICONBLK {i}')
+                claim(pdata, pdata + n, 'image', tr('Daten von ICONBLK {i}', i=i))
+                claim(pmask, pmask + n, 'image', tr('Maske von ICONBLK {i}', i=i))
+            claim_str(ptext, 'string', tr('Text von ICONBLK {i}', i=i))
         except RscError:
             pass
     for i in range(h['nbb']):
@@ -204,14 +207,14 @@ def build(res: Resource, data: bytes) -> FileMap:
         try:
             pdata, wb, hl = r.l(o), r.w(o + 4), r.w(o + 6)
             if 0 < wb * hl <= 1 << 20:
-                claim(pdata, pdata + wb * hl, 'image', f'Daten von BITBLK {i}')
+                claim(pdata, pdata + wb * hl, 'image', tr('Daten von BITBLK {i}', i=i))
         except RscError:
             pass
 
     # Freie Strings
     for i in range(h['nstring']):
         try:
-            claim_str(r.l(h['frstr'] + 4 * i), 'string', f'freier String {i}')
+            claim_str(r.l(h['frstr'] + 4 * i), 'string', tr('freier String {i}', i=i))
         except RscError:
             pass
 
@@ -219,38 +222,38 @@ def build(res: Resource, data: bytes) -> FileMap:
     extension: list[HeaderField] = []
     if res.extended:
         ext = h['rssize']
-        meanings = ('Dateigröße', 'Beginn der CICONBLK-Tabelle')
+        meanings = (tr('Dateigröße'), tr('Beginn der CICONBLK-Tabelle'))
         k = 0
         try:
             while k < 16:
                 v = r.l(ext + 4 * k)
-                meaning = meanings[k] if k < len(meanings) else 'weiterer Eintrag'
+                meaning = meanings[k] if k < len(meanings) else tr('weiterer Eintrag')
                 if k == 0:
-                    meaning += ' (stimmt)' if v == size else f' (Datei hat {size} Byte)'
-                extension.append(HeaderField(f'Erweiterung [{k}]', ext + 4 * k, 4, v,
-                                             'Ende der Tabelle' if v == 0 and k else meaning))
+                    meaning += tr(' (stimmt)') if v == size else tr(' (Datei hat {n} Byte)', n=size)
+                extension.append(HeaderField(tr('Erweiterung [{k}]', k=k), ext + 4 * k, 4, v,
+                                             tr('Ende der Tabelle') if v == 0 and k else meaning))
                 k += 1
                 if v == 0 and k > 1:
                     break
         except RscError:
             pass
-        claim(ext, ext + 4 * k, 'ext', 'Erweiterungstabelle')
+        claim(ext, ext + 4 * k, 'ext', tr('Erweiterungstabelle'))
         cicons = {it.cicon_index: it for g in res.groups for it in g.items
                   if it.kind == 'cicon' and it.cicon_index is not None}
         if len(extension) > 1 and extension[1].value not in (0, 0xFFFFFFFF):
             table = extension[1].value
-            claim(table, table + 4 * (res.cicon_count + 1), 'ext', f'CICONBLK-Tabelle ({res.cicon_count})')
+            claim(table, table + 4 * (res.cicon_count + 1), 'ext', tr('CICONBLK-Tabelle ({n})', n=res.cicon_count))
         for i, it in sorted(cicons.items()):
             if it.end:
-                claim(it.offset, it.end, 'cicon', f'Farb-Icon {i}')
+                claim(it.offset, it.end, 'cicon', tr('Farb-Icon {i}', i=i))
         # Weitere Einträge verweisen auf Daten, die das AES nicht auswertet; der Block reicht
         # bis zum nächsten bekannten Bereich bzw. bis zum Dateiende
         for e in extension[2:]:
             if 0 < e.value < size:
                 end = min([c.start for c in claims if c.start > e.value] + [size])
                 what = _palette(r, e.value, end)
-                e.meaning = f'verweist auf {end - e.value} Byte bei 0x{e.value:04X}: {what}'
-                claim(e.value, end, 'ext', f'Daten von {e.name}: {what}')
+                e.meaning = tr('verweist auf {n} Byte bei {o}: {what}', n=end - e.value, o=f'0x{e.value:04X}', what=what)
+                claim(e.value, end, 'ext', tr('Daten von {name}: {what}', name=e.name, what=what))
 
     return FileMap(_header(res), extension, _regions(claims, data), size)
 
@@ -264,15 +267,15 @@ def _palette(r: Reader, start: int, end: int) -> str:
         except RscError:
             ents = []
         if ents and all(0 <= v <= 1000 for e in ents for v in e[:3]) and all(0 <= e[3] < 256 for e in ents):
-            return 'Farbpalette, 256 Einträge zu Rot, Grün, Blau (0–1000) und Farbindex'
-    return 'Inhalt unbekannt'
+            return tr('Farbpalette, 256 Einträge zu Rot, Grün, Blau (0–1000) und Farbindex')
+    return tr('Inhalt unbekannt')
 
 
 def _preview(data: bytes) -> str:
     if not any(data):
-        return 'nur Nullbytes'
+        return tr('nur Nullbytes')
     text = ''.join(atari_chr(c) if 0x20 <= c < 0x7F or c >= 0x80 else '·' for c in data[:48])
-    return f'„{text}“' + ('…' if len(data) > 48 else '')
+    return quote(text) + ('…' if len(data) > 48 else '')
 
 
 def _regions(claims: list[Claim], data: bytes) -> list[Region]:
@@ -284,13 +287,13 @@ def _regions(claims: list[Claim], data: bytes) -> list[Region]:
     def gap(start: int, end: int):
         chunk = data[start:end]
         if end - start == 1 and chunk[0] == 0 and end % 2 == 0:
-            out.append(Region(start, end, 'pad', ['Füllbyte zur Wortausrichtung']))
+            out.append(Region(start, end, 'pad', [tr('Füllbyte zur Wortausrichtung')]))
             return
         note = _preview(chunk)
         if chunk.startswith(b'RMXH'):
-            note = f'Kennung „RMXH“, vermutlich Zusatzkopf von ResourceMaster: {note}'
+            note = tr('Kennung „RMXH“, vermutlich Zusatzkopf von ResourceMaster: {note}', note=note)
         elif not any(chunk) and out and out[-1].cat == 'string':
-            note = 'nur Nullbytes direkt hinter einem String (vermutlich dafür reservierter Platz)'
+            note = tr('nur Nullbytes direkt hinter einem String (vermutlich dafür reservierter Platz)')
         out.append(Region(start, end, 'unused', [], note))
 
     for c in sorted(claims, key=lambda c: (c.start, -c.end)):
@@ -310,11 +313,11 @@ def _regions(claims: list[Claim], data: bytes) -> list[Region]:
         else:
             reg = Region(max(c.start, pos), max(c.end, pos), c.cat, [c.label])
             if c.start < pos and last is not None:
-                reg.note = f'überlappt mit {last.name} ab 0x{c.start:04X}'
+                reg.note = tr('überlappt mit {name} ab {o}', name=last.name, o=f'0x{c.start:04X}')
             if reg.end > reg.start:
                 out.append(reg)
             elif last is not None:
-                last.note = (last.note + '; ' if last.note else '') + f'enthält auch: {c.label}'
+                last.note = (last.note + '; ' if last.note else '') + tr('enthält auch: {label}', label=c.label)
         pos = max(pos, c.end)
     if pos < size:
         gap(pos, size)

@@ -16,6 +16,7 @@ for p in (ROOT / 'src', TESTS):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+os.environ['GEM_RSC_LANG'] = 'de'      # Tests erwarten deutsche Texte, unabhängig von der Systemsprache
 # Der Offscreen-Modus meldet sonst ständig „does not support propagateSizeHints()“
 os.environ.setdefault('QT_LOGGING_RULES', 'default.warning=false')
 

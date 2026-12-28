@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from fonts import FONT_6X6, FONT_8X8, FONT_8X16, Font
+from i18n import N_, tr
 from palettes import VDI_TO_HW
 from render import Rendered, hw_palette, rgb_hex
 from rsc import Bitmap, Item, Tedinfo, Variant, atari_chr
@@ -80,11 +81,11 @@ class ScreenMode:
 
 
 SCREEN_MODES = {m.key: m for m in (
-    ScreenMode('vga16', 'TT/Falcon · 16 Farben · 8×16', 4, FONT_8X16, 640, 480),
-    ScreenMode('vga256', 'TT/Falcon · 256 Farben · 8×16', 8, FONT_8X16, 640, 480),
-    ScreenMode('st-high', 'ST-Hoch · monochrom · 8×16', 1, FONT_8X16, 640, 400),
-    ScreenMode('st-mid', 'ST-Mittel · 4 Farben · 8×8', 2, FONT_8X8, 640, 200, aspect=2),
-    ScreenMode('st-low', 'ST-Niedrig · 16 Farben · 8×8', 4, FONT_8X8, 320, 200),
+    ScreenMode('vga16', N_('TT/Falcon · 16 Farben · 8×16'), 4, FONT_8X16, 640, 480),
+    ScreenMode('vga256', N_('TT/Falcon · 256 Farben · 8×16'), 8, FONT_8X16, 640, 480),
+    ScreenMode('st-high', N_('ST-Hoch · monochrom · 8×16'), 1, FONT_8X16, 640, 400),
+    ScreenMode('st-mid', N_('ST-Mittel · 4 Farben · 8×8'), 2, FONT_8X8, 640, 200, aspect=2),
+    ScreenMode('st-low', N_('ST-Niedrig · 16 Farben · 8×8'), 4, FONT_8X8, 320, 200),
 )}
 
 
@@ -355,7 +356,7 @@ class Screen:
             i = y * self.w + x
             hit = self.object_at(x, y)
             parts = [hit.label] if hit is not None and hit.label else []
-            parts.append(f'Wert {px[i]} → {rgb_hex(hp[px[i]])}' if cov[i] else 'durchsichtig')
+            parts.append(tr('Wert {v} → {rgb}', v=px[i], rgb=rgb_hex(hp[px[i]])) if cov[i] else tr('durchsichtig'))
             return ' · '.join(parts)
 
         def hit(x: int, y: int):

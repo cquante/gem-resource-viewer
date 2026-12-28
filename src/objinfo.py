@@ -5,6 +5,7 @@ Farbwort, TEDINFO und ob_spec – für die Gliederung und die Statuszeile.
 
 from __future__ import annotations
 
+from i18n import N_, quote, tr
 from palettes import VDI_NAMES
 from rsc import OBJ_TYPES, Object, atari_chr
 
@@ -21,7 +22,7 @@ STATE_NAMES = (
 )
 
 FONT_NAMES = {0: 'GDOS proportional', 1: 'GDOS monospaced', 2: 'GDOS Bitmap', 3: 'IBM', 5: 'SMALL'}
-JUST_NAMES = {0: 'links', 1: 'rechts', 2: 'zentriert'}
+JUST_NAMES = {0: N_('links'), 1: N_('rechts'), 2: N_('zentriert')}
 BOX_TYPES = (20, 25, 27)             # G_BOX, G_IBOX, G_BOXCHAR
 
 
@@ -31,7 +32,7 @@ def visible(raw: bytes) -> str:
 
 
 def type_name(obj: Object) -> str:
-    return OBJ_TYPES.get(obj.type, f'Typ {obj.type}')
+    return OBJ_TYPES.get(obj.type) or tr('Typ {n}', n=obj.type)
 
 
 def flag_names(flags: int) -> str:
@@ -87,33 +88,34 @@ def pen(n: int) -> str:
 def color_word(c: int) -> str:
     """Farbwort wie gr_crack(): Rahmen, Text, Modus, Muster, Füllfarbe."""
     border, text, pattern, fill = (c >> 12) & 15, (c >> 8) & 15, (c >> 4) & 7, c & 15
-    mode = 'deckend' if c & 0x80 else 'transparent'
-    return f'Rahmenfarbe {pen(border)}, Text {pen(text)} {mode}, Muster {pattern}, Füllung {pen(fill)}'
+    template = (N_('Rahmenfarbe {border}, Text {text} deckend, Muster {pattern}, Füllung {fill}') if c & 0x80 else
+                N_('Rahmenfarbe {border}, Text {text} transparent, Muster {pattern}, Füllung {fill}'))
+    return tr(template, border=pen(border), text=pen(text), pattern=pattern, fill=pen(fill))
 
 
 def thickness(v: int) -> str:
-    return f'Rahmen {v:+d}' if v else 'kein Rahmen'
+    return tr('Rahmen {v}', v=f'{v:+d}') if v else tr('kein Rahmen')
 
 
 def content(obj: Object) -> str:
     """Kurzer Inhalt für die Spalte „Inhalt“."""
     if obj.error:
-        return f'Fehler: {obj.error}'
+        return tr('Fehler: {text}', text=obj.error)
     if obj.text is not None:
-        return f'„{visible(obj.text)}“'
+        return quote(visible(obj.text))
     if obj.ted is not None:
-        return f'„{visible(obj.ted.text)}“'
+        return quote(visible(obj.ted.text))
     if obj.type == 27:                                          # G_BOXCHAR
         ch = (obj.spec >> 24) & 0xFF
-        return f'Zeichen „{atari_chr(ch)}“' if ch >= 0x20 else f'Zeichen 0x{ch:02X}'
+        return tr('Zeichen „{c}“', c=atari_chr(ch)) if ch >= 0x20 else tr('Zeichen {c}', c=f'0x{ch:02X}')
     item = obj.item
     if item is not None:
         if item.kind == 'error':
-            return f'Fehler: {item.error}'
-        txt = f' „{item.text}“' if item.text else ''
-        return f'Bild {item.w}×{item.h}{txt}'
+            return tr('Fehler: {text}', text=item.error)
+        txt = ' ' + quote(item.text) if item.text else ''
+        return tr('Bild {w}×{h}', w=item.w, h=item.h) + txt
     if obj.type == 24:                                          # G_USERDEF
-        return '(zeichnet das Programm)'
+        return tr('(zeichnet das Programm)')
     return ''
 
 
@@ -126,34 +128,36 @@ def details(obj: Object) -> str:
         return f'{thickness(th - 256 if th > 128 else th)}, {color_word(obj.spec & 0xFFFF)}'
     if obj.ted is not None:
         t = obj.ted
-        parts = [FONT_NAMES.get(t.font, f'Schrift {t.font}'), JUST_NAMES.get(t.just, f'Ausrichtung {t.just}'),
+        just = tr(JUST_NAMES[t.just]) if t.just in JUST_NAMES else tr('Ausrichtung {n}', n=t.just)
+        parts = [FONT_NAMES.get(t.font) or tr('Schrift {n}', n=t.font), just,
                  thickness(t.thickness), color_word(t.color)]
         if obj.type in (29, 30):                                # G_FTEXT, G_FBOXTEXT
-            parts.append(f'Schablone „{visible(t.template)}“')
-            parts.append(f'gültig „{visible(t.valid)}“')
+            parts.append(tr('Schablone „{text}“', text=visible(t.template)))
+            parts.append(tr('gültig „{text}“', text=visible(t.valid)))
         return ', '.join(parts)
     if obj.text is not None:
-        return f'{len(obj.text)} Zeichen'
+        return tr('{n} Zeichen', n=len(obj.text))
     item = obj.item
     if item is not None and item.kind != 'error':
         if item.kind == 'image':
-            return f'BITBLK, Farbe {pen(item.color)}'
+            return tr('BITBLK, Farbe {pen}', pen=pen(item.color))
         desc = 'CICONBLK' if item.kind == 'cicon' else 'ICONBLK'
-        extra = f', Farbstufen {", ".join(map(str, sorted(item.variants)))} Ebenen' if item.kind == 'cicon' else ''
-        ch = f', Zeichen „{atari_chr(item.char)}“' if item.char else ''
-        return f'{desc}, Farben {item.fg}/{item.bg}{ch}{extra}'
+        extra = tr(', Farbstufen {list} Ebenen', list=', '.join(map(str, sorted(item.variants)))) if item.kind == 'cicon' else ''
+        ch = tr(', Zeichen „{c}“', c=atari_chr(item.char)) if item.char else ''
+        return tr('{desc}, Farben {fg}/{bg}', desc=desc, fg=item.fg, bg=item.bg) + ch + extra
     return f'0x{obj.spec:08X}'
 
 
 def tooltip(obj: Object, wchar: int, hchar: int, mode_name: str) -> str:
     x, y, w, h = pixels(obj, wchar, hchar)
     lines = [
-        f'Objekt {obj.obj} (Index {obj.index} in der Datei, Offset 0x{obj.offset:04X})',
+        tr('Objekt {obj} (Index {index} in der Datei, Offset {offset})', obj=obj.obj, index=obj.index,
+           offset=f'0x{obj.offset:04X}'),
         f'ob_next {obj.next}, ob_head {obj.head}, ob_tail {obj.tail}',
         f'ob_type 0x{obj.ext_type << 8 | obj.type:04X}, ob_flags 0x{obj.flags:04X}, ob_state 0x{obj.state:04X}',
         f'ob_spec 0x{obj.raw_spec:08X}' + (f' → 0x{obj.spec:08X} (INDIRECT)' if obj.spec != obj.raw_spec else ''),
-        f'In Pixeln bei {mode_name}: x {x}, y {y}, Breite {w}, Höhe {h}',
+        tr('In Pixeln bei {mode}: x {x}, y {y}, Breite {w}, Höhe {h}', mode=mode_name, x=x, y=y, w=w, h=h),
     ]
     if obj.ext_type:
-        lines.insert(3, f'erweiterter Objekttyp {obj.ext_type}')
+        lines.insert(3, tr('erweiterter Objekttyp {n}', n=obj.ext_type))
     return '\n'.join(lines)

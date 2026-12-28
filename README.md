@@ -1,110 +1,120 @@
-# GEM-RSC-Anzeiger
+# GEM RSC Viewer
 
-Ein Anzeiger für GEM-Resource-Dateien (`*.RSC`) von Atari ST/TT/Falcon und PC-GEM.
-Er zeigt, was in der Datei steht, und zeichnet Dialoge, Menüs, Alerts, Icons und
-Mauszeiger so, wie das AES von EmuTOS sie auf den Bildschirm bringt.
+**English** · [Deutsch](README.de.md)
 
-![Menüs von EmuTOS' desktop.rsc, aufgefächert](docs/menus.png)
+A viewer for GEM resource files (`*.RSC`) of the Atari ST/TT/Falcon and PC GEM.
+It shows what the file contains and draws dialogs, menus, alerts, icons and mouse
+cursors exactly the way the AES of EmuTOS puts them on the screen.
 
-![Farb-Icons in 1, 4 und 8 Ebenen auf dem Desktop-Raster](docs/icons.png)
+![Menus of EmuTOS' desktop.rsc, spread out side by side](docs/menus-en.png)
 
-## Reiter
+![Color icons with 1, 4 and 8 planes on the desktop pattern](docs/icons-en.png)
 
-| Reiter | Inhalt |
+## Tabs
+
+| Tab | Contents |
 |---|---|
-| **Datei** | Kopffelder mit Bedeutung, Erweiterungstabelle und ein Belegungsplan aller Bytes: Strukturen, Strings, Bilddaten, Farb-Icons, Füllbytes und ungenutzte Bereiche |
-| **Bäume** | alle Objektbäume als Gliederung mit Typ, Inhalt, Lage, Größe, Flags, Status und `ob_spec` |
-| **Menüs** | Menüleisten mit allen Menükästen nebeneinander; das Desk-Menü wahlweise so, wie `menu_bar()` es ohne Accessories einrichtet |
-| **Dialoge** | alle übrigen Bäume, gezeichnet wie von `objc_draw()`; Klick auf ein Objekt zeigt es in der Gliederung |
-| **Strings** | freie Strings; Alerts zusätzlich als Alertbox |
-| **Bilder** | Icons, Farb-Icons und Bitmaps nach Bäumen gruppiert, waagerecht nach Ebenenzahl; auf Wunsch ausgewählt, mit Laufwerksbuchstaben und mit den einzelnen Bitebenen |
-| **Mauszeiger** | Zeigerdateien wie `EMUCURS.RSC`, gezeichnet wie vom VDI, mit Hotspot und der Ladeprüfung von EmuTOS |
+| **File** | header fields with their meaning, the extension table, and a map of every byte: structures, strings, image data, color icons, padding and unused areas |
+| **Trees** | all object trees as an outline with type, contents, position, size, flags, state and `ob_spec` |
+| **Menus** | menu bars with all their menu boxes side by side; the desk menu optionally the way `menu_bar()` sets it up without accessories |
+| **Dialogs** | all other trees, drawn as by `objc_draw()`; clicking an object shows it in the outline |
+| **Strings** | free strings; alerts also as an alert box |
+| **Images** | icons, color icons and bitmaps grouped by tree, side by side by number of planes; optionally selected, with drive letters and with the individual bit planes |
+| **Mouse cursors** | cursor files such as `EMUCURS.RSC`, drawn as by the VDI, with hotspot and the loading checks of EmuTOS |
 
-Darstellung: Bildschirmart (ST-Hoch, -Mittel, -Niedrig, VGA mit 16 oder 256 Farben),
-3D-Objekte wie EmuTOS und TOS 4 oder klassisch, Farbtiefe für Menüs und Dialoge,
-Paletten von Falcon, TT und STE, Hintergrund bis hin zum Desktop-Raster in allen acht
-Mustern.
+Display options: screen mode (ST high, medium, low, VGA with 16 or 256 colors), 3D
+objects as in EmuTOS and TOS 4 or the classic look, color depth for menus and
+dialogs, Falcon, TT and STE palettes, and backgrounds up to the desktop pattern in all
+eight fill patterns.
 
-Gelesen werden das Atari-Format (Big-Endian), PC-GEM (Little-Endian), das große Format
-mit 32-Bit-Offsets (ORCS, ResourceMaster, Interface) und die Farb-Icon-Erweiterung.
+Supported: the Atari format (big-endian), PC GEM (little-endian), the large format with
+32-bit offsets (ORCS, ResourceMaster, Interface) and the color icon extension.
 
-## Namen
+## Names
 
-Liegt neben der RSC eine gleichnamige Namensdatei, erscheinen die Namen der Bäume,
-Objekte, Strings und Bilder überall. Gesucht wird in dieser Reihenfolge:
+If a name file with the same name lies next to the RSC, the names of trees, objects,
+strings and images appear everywhere. It is looked for in this order:
 
-| Endung | Herkunft |
+| Extension | Written by |
 |---|---|
-| `.HRD` | Interface, ResourceMaster u. a.; lange Namen |
-| `.DEF` | Atari-RCS, ORCS u. a. |
-| `.RSD` | wie DEF |
-| `.DFN` | vereinfachte DEF |
+| `.HRD` | Interface, ResourceMaster and others; long names |
+| `.DEF` | Atari RCS, ORCS and others |
+| `.RSD` | same as DEF |
+| `.DFN` | simplified DEF |
 | `.RSO` | ORCS |
-| `.RSM` | ResourceMaster (Bäume und Objekte) |
+| `.RSM` | ResourceMaster (trees and objects) |
 
-Eine bestimmte Namensdatei lässt sich auch zusammen mit der RSC öffnen oder ins Fenster
-ziehen.
+A particular name file can also be opened together with the RSC or dropped onto the
+window.
 
 ## Export
 
-Jedes Bild lässt sich über die rechte Maustaste als PNG speichern oder kopieren, in
-Originalgröße (ein Pixel je Bildschirmpixel, durchsichtig) oder so, wie es angezeigt
-wird. „Alle exportieren…“ speichert alle Bilder des gewählten Reiters auf einmal,
-auf Wunsch in ein neues Unterverzeichnis.
+Every image can be saved as PNG or copied via the right mouse button, either in its
+original size (one pixel per screen pixel, transparent) or as displayed. “Export all…”
+saves all images of the current tab at once, optionally into a new subfolder.
 
-## Voraussetzungen und Start
+## Language
 
-Python 3.10 oder neuer (entwickelt und getestet mit 3.14) und PyQt6, sonst nichts.
+The user interface is available in English and German. It follows the system language;
+`--lang en` or `--lang de` (or the environment variable `GEM_RSC_LANG`) selects one
+explicitly.
+
+## Requirements and start
+
+Python 3.10 or newer (developed and tested with 3.14) and PyQt6, nothing else.
 
 ```
 sudo apt install python3-pyqt6        # Debian, Ubuntu, Kubuntu
-python3 src/viewer.py DATEI.RSC
+python3 src/viewer.py FILE.RSC
 ```
 
-## Einrichten unter KDE und anderen Desktops
+## Setting up on KDE and other desktops
 
 ```
-./install.sh                 Startbefehl, Eintrag im Startmenü (Grafik), Doppelklick auf .rsc
-./install.sh --set-default   auch dann Standardprogramm für .rsc, wenn schon ein anderes eingetragen ist
-./install.sh --uninstall     alles wieder entfernen
+./install.sh                 launcher, start menu entry (Graphics), double click on .rsc files
+./install.sh --set-default   become the default for .rsc even if another program is registered
+./install.sh --uninstall     remove everything again
 ```
 
-Das Skript braucht keine Root-Rechte und kopiert nichts; alles verweist auf dieses
-Verzeichnis.
+The script needs no root rights and copies nothing; everything refers to this folder.
 
 ## Tests
 
 ```
-python3 tests/run.py                          Grundtests mit künstlichen RSC-Dateien (wenige Sekunden)
-python3 tests/run.py --corpus ~/Atari:~/src   zusätzlich alle echten RSC-Dateien unter diesen Verzeichnissen
+python3 tests/run.py                          basic tests with generated RSC files (a few seconds)
+python3 tests/run.py --corpus ~/Atari:~/src   also every real RSC file below these folders
 python3 tests/run.py --corpus … --update-hashes
-                                              Prüfsummen der Zeichnungen nach einer gewollten Änderung neu festhalten
+                                              record the drawing checksums again after an intended change
 ```
 
-Die Grundtests erzeugen ihre Testdateien selbst (`tests/rscbuild.py`) und prüfen Parser,
-Namensdateien, Zeichnen, Belegungsplan, Fuzzing und die Oberfläche. Qt läuft dabei ohne
-Fenster, und die Einstellungen des Viewers bleiben unberührt.
+The basic tests create their own test files (`tests/rscbuild.py`) and check the parser,
+name files, drawing, the file map, fuzzing, the translation and the user interface. Qt
+runs without a window, and the viewer's settings are left untouched.
 
-## Aufbau
+## Layout
 
-| Datei | Aufgabe |
+| File | Purpose |
 |---|---|
-| `src/viewer.py` | Oberfläche |
-| `src/rsc.py` | Parser für RSC und Namensdateien |
-| `src/objdraw.py` | Zeichnen von Objekten wie das AES (`gemoblib.c`, `gemgraf.c`) |
-| `src/dialogs.py` | Dialoge und Menüs als Bild |
-| `src/alerts.py` | Alertboxen wie `form_alert()` |
-| `src/render.py` | Icons, Farb-Icons und Bitmaps |
-| `src/mforms.py` | Mauszeiger |
-| `src/filemap.py` | Kopf und Belegungsplan |
-| `src/objinfo.py` | Klartexte zu Typen, Flags und Status |
-| `src/fonts.py`, `src/palettes.py`, `src/alerticons.py` | Systemschriften, Paletten und Alert-Symbole aus EmuTOS |
-| `src/gem-resource-viewer.svg` | Programm-Icon |
+| `src/viewer.py` | user interface |
+| `src/rsc.py` | parser for RSC and name files |
+| `src/objdraw.py` | drawing objects like the AES (`gemoblib.c`, `gemgraf.c`) |
+| `src/dialogs.py` | dialogs and menus as images |
+| `src/alerts.py` | alert boxes like `form_alert()` |
+| `src/render.py` | icons, color icons and bitmaps |
+| `src/mforms.py` | mouse cursors |
+| `src/filemap.py` | header and file map |
+| `src/objinfo.py` | descriptions of types, flags and states |
+| `src/i18n.py`, `src/lang_en.py` | language selection and English texts |
+| `src/fonts.py`, `src/palettes.py`, `src/alerticons.py` | system fonts, palettes and alert icons from EmuTOS |
+| `src/gem-resource-viewer.svg` | program icon |
 
-## Quellen
+The source code, its comments and the German texts (which also serve as translation
+keys) are written in German.
 
-- [EmuTOS](https://emutos.sourceforge.io/): AES, VDI und `tools/erd.c` sind die Referenz
-  für das Format und für jedes gezeichnete Pixel; Schriften, Paletten und Alert-Symbole
-  stammen von dort.
-- [rscview](https://github.com/th-otto/rscview) von Thorsten Otto: Gegentest für die
-  Darstellung und Quelle für das RSO-Format von ORCS.
+## Sources
+
+- [EmuTOS](https://emutos.sourceforge.io/): its AES, VDI and `tools/erd.c` are the
+  reference for the format and for every pixel drawn; the fonts, palettes and alert
+  icons come from there.
+- [rscview](https://github.com/th-otto/rscview) by Thorsten Otto: cross-check for the
+  drawing and the source for the RSO format of ORCS.

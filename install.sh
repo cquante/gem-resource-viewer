@@ -20,7 +20,8 @@
 set -euo pipefail
 
 APP_ID=gem-resource-viewer
-APP_NAME='GEM-RSC-Anzeiger'
+APP_NAME='GEM RSC Viewer'
+APP_NAME_DE='GEM-RSC-Anzeiger'
 OWN_MIME=application/x-gem-rsc
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -88,7 +89,7 @@ remove_default() {
 }
 
 uninstall() {
-    say "Entferne $APP_NAME …"
+    say "Entferne $APP_NAME_DE …"
     remove_default
     if [ -f "$PREVIOUS" ]; then                  # vorheriges Standardprogramm wiederherstellen
         local mime old
@@ -137,13 +138,13 @@ install() {
         exit 1
     fi
 
-    say "Richte $APP_NAME ein aus $ROOT_DIR"
+    say "Richte $APP_NAME_DE ein aus $ROOT_DIR"
 
     # Startbefehl
     mkdir -p "$BIN_DIR"
     cat > "$LAUNCHER" <<EOF
 #!/bin/sh
-# Startet den $APP_NAME (angelegt von $ROOT_DIR/install.sh)
+# Startet den $APP_NAME_DE (angelegt von $ROOT_DIR/install.sh)
 exec "$python" "$VIEWER" "\$@"
 EOF
     chmod +x "$LAUNCHER"
@@ -187,8 +188,11 @@ EOF
 [Desktop Entry]
 Type=Application
 Name=$APP_NAME
-GenericName=Resource-Anzeiger
-Comment=GEM-Resource-Dateien (Atari, EmuTOS) anzeigen: Bäume, Dialoge, Menüs, Icons, Mauszeiger
+Name[de]=$APP_NAME_DE
+GenericName=Resource viewer
+GenericName[de]=Resource-Anzeiger
+Comment=Show GEM resource files (Atari, EmuTOS): trees, dialogs, menus, icons, mouse cursors
+Comment[de]=GEM-Resource-Dateien (Atari, EmuTOS) anzeigen: Bäume, Dialoge, Menüs, Icons, Mauszeiger
 Exec="$LAUNCHER" %F
 Path=$ROOT_DIR
 Icon=$icon

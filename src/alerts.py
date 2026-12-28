@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass, field
 
 import alerticons
+from i18n import N_, tr
 from objdraw import (ADJ3DSTD, BLACK, DEFAULT, EXIT, FL3DACT, FL3DBAK, G_BOX, G_BUTTON, G_IMAGE,
                      G_STRING, LASTOB, OUTLINED, SELECTABLE, WHITE, Drawer, Obj, Screen,
                      ScreenMode, text_label)
@@ -44,7 +45,7 @@ class Alert:
     @property
     def icon_name(self) -> str:
         if self.icon == 0:
-            return 'kein Symbol'
+            return tr('kein Symbol')
         return alerticons.ICON_NAMES[min(self.icon, 3) - 1]
 
 
@@ -76,7 +77,7 @@ def _strbrk(s: bytes, p: int, maxnum: int, maxlen: int, what: tuple[str, str],
             p += 1
         out.append(bytes(buf))
         if not endsub(at(p)):
-            warnings.append(f'{what[0]} {i + 1} länger als {maxlen} Zeichen, abgeschnitten')
+            warnings.append(tr(what[0], n=i + 1, max=maxlen))
             while not endsub(at(p)):
                 p += 1
         if endstring(at(p)):
@@ -84,7 +85,7 @@ def _strbrk(s: bytes, p: int, maxnum: int, maxlen: int, what: tuple[str, str],
         i += 1
         p += 1
     if i >= maxnum:
-        warnings.append(f'mehr als {maxnum} {what[1]}, der Rest wird ignoriert')
+        warnings.append(tr(what[1], max=maxnum))
     while not endstring(at(p)):
         p += 1
     if at(p):
@@ -96,12 +97,16 @@ def parse(raw: bytes) -> Alert:
     """fm_parse."""
     warnings: list[str] = []
     icon = raw[1] - 0x30
-    lines, p = _strbrk(raw, 3, MAX_LINENUM, MAX_LINELEN, ('Zeile', 'Zeilen'), warnings)
-    buttons, _ = _strbrk(raw, p, MAX_BUTNUM, MAX_BUTLEN, ('Knopf', 'Knöpfe'), warnings)
+    lines, p = _strbrk(raw, 3, MAX_LINENUM, MAX_LINELEN,
+                       (N_('Zeile {n} länger als {max} Zeichen, abgeschnitten'),
+                        N_('mehr als {max} Zeilen, der Rest wird ignoriert')), warnings)
+    buttons, _ = _strbrk(raw, p, MAX_BUTNUM, MAX_BUTLEN,
+                         (N_('Knopf {n} länger als {max} Zeichen, abgeschnitten'),
+                          N_('mehr als {max} Knöpfe, der Rest wird ignoriert')), warnings)
     if max(map(len, lines), default=0) > TOS_MAX_LINELEN:
-        warnings.append(f'Zeile länger als {TOS_MAX_LINELEN} Zeichen (Grenze des Atari-TOS)')
+        warnings.append(tr('Zeile länger als {max} Zeichen (Grenze des Atari-TOS)', max=TOS_MAX_LINELEN))
     if max(map(len, buttons), default=0) > TOS_MAX_BUTLEN:
-        warnings.append(f'Knopftext länger als {TOS_MAX_BUTLEN} Zeichen (Grenze des Atari-TOS)')
+        warnings.append(tr('Knopftext länger als {max} Zeichen (Grenze des Atari-TOS)', max=TOS_MAX_BUTLEN))
     return Alert(icon, lines, buttons, warnings)
 
 
@@ -138,17 +143,17 @@ def build(alert: Alert, drawer: Drawer, default_button: int = 0) -> Obj:
     if drawer.threed:
         color = drawer.backgrcol if drawer.backgrcol < drawer.ncolors else WHITE
         spec = (spec & 0xFFFFFF80) | 0x70 | (color & 0x0F)
-    root = Obj(G_BOX, *px(al), flags=ROOT_FLAGS, state=ROOT_STATE, spec=spec, label='Alertbox')
+    root = Obj(G_BOX, *px(al), flags=ROOT_FLAGS, state=ROOT_STATE, spec=spec, label=tr('Alertbox'))
 
     if alert.icon:
         x, y, _, _ = px(ic)
         icon = min(alert.icon, 3) - 1
         root.children.append(Obj(G_IMAGE, x, y, alerticons.WIDTH, alerticons.HEIGHT,
                                  image=_ICONS[icon], image_color=BLACK,
-                                 label=f'Symbol {alerticons.ICON_NAMES[icon]}'))
+                                 label=tr('Symbol {name}', name=alerticons.ICON_NAMES[icon])))
     for i, line in enumerate(alert.lines):
         root.children.append(Obj(G_STRING, *px([ms[0], ms[1] + i, ms[2], 1]), text=line,
-                                 label=f'Zeile {i + 1}: „{text_label(line)}“'))
+                                 label=tr('Zeile {n}: „{text}“', n=i + 1, text=text_label(line))))
     for i, button in enumerate(alert.buttons):
         x, y, w, h = px([bt[0] + i * (mlenbut + 2), bt[1], bt[2], bt[3]])
         flags = SELECTABLE | EXIT | FL3DACT
@@ -157,7 +162,7 @@ def build(alert: Alert, drawer: Drawer, default_button: int = 0) -> Obj:
         if drawer.threed:
             y, h = y - ADJ3DSTD, h + 2 * ADJ3DSTD - 1
         root.children.append(Obj(G_BUTTON, x, y, w, h, flags=flags, text=button,
-                                 label=f'Knopf {i + 1}: „{text_label(button)}“'))
+                                 label=tr('Knopf {n}: „{text}“', n=i + 1, text=text_label(button))))
     if root.children:
         root.children[-1].flags |= LASTOB
     return root

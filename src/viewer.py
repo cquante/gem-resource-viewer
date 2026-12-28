@@ -13,7 +13,7 @@ Zeigt den Inhalt einer GEM-Resource-Datei:
              waagerecht nach Anzahl der Bitebenen
   - Mauszeiger: Zeigerdateien wie EMUCURS.RSC, gezeichnet wie vom VDI, mit Hotspot
 
-Aufruf:  python3 src/viewer.py [DATEI.RSC] [NAMENSDATEI]
+Aufruf:  python3 src/viewer.py [--lang de|en] [DATEI.RSC] [NAMENSDATEI]
 Einrichten im Startmenü mit .rsc-Zuordnung (KDE u. a.):  ./install.sh   (--uninstall entfernt es)
 
 Jedes Bild lässt sich über die rechte Maustaste als PNG speichern oder kopieren;
@@ -33,7 +33,7 @@ from array import array
 from dataclasses import replace
 from pathlib import Path
 
-from PyQt6.QtCore import QRectF, QSettings, Qt
+from PyQt6.QtCore import QLibraryInfo, QRectF, QSettings, Qt, QTranslator
 from PyQt6.QtGui import (QAction, QColor, QFont, QFontDatabase, QIcon, QImage, QKeySequence, QPainter,
                          QPalette, QPen, QPixmap)
 from PyQt6.QtWidgets import (
@@ -48,47 +48,42 @@ import alerts
 import dialogs
 import filemap
 import mforms
+import i18n
+from i18n import N_, num, plural, quote, tr
 import objdraw
 import objinfo
 import render
 import rsc
 from palettes import PALETTES
 
-APP_NAME = 'GEM-RSC-Anzeiger'
+APP_NAME = N_('GEM-RSC-Anzeiger')
 
 BACKGROUNDS = {
-    'checker': 'Schachbrett',
-    'white': 'Weiß',
-    'gray': 'Grau',
-    'black': 'Schwarz',
-    'desktop': 'Desktop-Raster',
+    'checker': N_('Schachbrett'),
+    'white': N_('Weiß'),
+    'gray': N_('Grau'),
+    'black': N_('Schwarz'),
+    'desktop': N_('Desktop-Raster'),
 }
 
 TABS = ('file', 'trees', 'menus', 'dialogs', 'strings', 'images', 'cursors')    # Reihenfolge der Reiter
-TAB_TITLES = {'trees': 'Bäume', 'menus': 'Menüs', 'dialogs': 'Dialoge', 'strings': 'Strings', 'images': 'Bilder',
-              'cursors': 'Mauszeiger', 'file': 'Datei'}
+TAB_TITLES = {'trees': N_('Bäume|Reiter'), 'menus': N_('Menüs|Reiter'), 'dialogs': N_('Dialoge|Reiter'),
+              'strings': N_('Strings|Reiter'), 'images': N_('Bilder|Reiter'), 'cursors': N_('Mauszeiger|Reiter'),
+              'file': N_('Datei|Reiter')}
 DEFAULT_ZOOM = {'menus': 1, 'dialogs': 1, 'strings': 1, 'images': 3, 'cursors': 8}   # Reiter mit Grafik
 HOTSPOT_COLOR = QColor('#e00000')
 EXPORT_TABS = ('menus', 'dialogs', 'strings', 'images', 'cursors')     # Reiter mit Bildern
 DIALOG_PLANES = (1, 2, 4, 8)          # wählbare Farbtiefen für Menüs und Dialoge (2 bis 256 Farben)
-TREE_KINDS = {0: 'unbekannt', 1: 'Panel', 2: 'Menü', 3: 'Dialog', 5: 'freier Baum'}
-TREE_COLUMNS = ['Objekt', 'Typ', 'Inhalt', 'Position', 'Größe', 'Flags', 'Status', 'ob_spec']
+TREE_KINDS = {0: N_('unbekannt'), 1: N_('Panel'), 2: N_('Menü'), 3: N_('Dialog'), 5: N_('freier Baum')}
+TREE_COLUMNS = [N_('Objekt|Spalte'), N_('Typ'), N_('Inhalt'), N_('Position'), N_('Größe'), N_('Flags'), N_('Status'), 'ob_spec']
 SPLIT_PER_ROW = 5          # Teilbilder pro Zeile in der zerlegten Ansicht
 TOP_LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
 
 
 def plane_label(p: int) -> str:
     if p == 1:
-        return '1 Ebene\n2 Farben'
-    return f'{p} Ebenen\n{1 << p} Farben' if p <= 8 else f'{p} Ebenen'
-
-
-def num(n: int) -> str:
-    return f'{n:,}'.replace(',', '.')
-
-
-def plural(n: int, one: str, many: str) -> str:
-    return f'{n} {one if n == 1 else many}'
+        return tr('1 Ebene\n2 Farben')
+    return tr('{p} Ebenen\n{n} Farben', p=p, n=1 << p) if p <= 8 else tr('{p} Ebenen', p=p)
 
 
 def cursor_pen(pen: int) -> str:
@@ -291,7 +286,7 @@ class FileBar(QWidget):
         reg = self.region_at(event.position().x())
         if reg is not None:
             QToolTip.showText(event.globalPosition().toPoint(),
-                              f'0x{reg.start:04X}–0x{reg.end - 1:04X} · {num(reg.size)} Byte · {reg.name}', self)
+                              f'0x{reg.start:04X}–0x{reg.end - 1:04X} · ' + tr('{n} Byte', n=num(reg.size)) + f' · {reg.name}', self)
 
     def mousePressEvent(self, event):
         reg = self.region_at(event.position().x())
@@ -311,7 +306,7 @@ class Cell(QWidget):
 
         r = render.render(item, planes, viewer.pal, viewer.selected, viewer.draw_char)
         if r is None:
-            lay.addWidget(QLabel(f'{planes} Ebenen:\nnicht darstellbar'))
+            lay.addWidget(QLabel(tr('{p} Ebenen:\nnicht darstellbar', p=planes)))
         else:
             lay.addWidget(BitmapView(r, zoom, viewer, context, bg_planes=planes),
                           alignment=Qt.AlignmentFlag.AlignLeft)
@@ -379,7 +374,7 @@ class Viewer(QMainWindow):
 
         self._checker = self._make_checker()
         self._raster_cache: dict[tuple, QPixmap] = {}
-        self.setWindowTitle(APP_NAME)
+        self.setWindowTitle(tr(APP_NAME))
         self.setAcceptDrops(True)
         self._build_ui()
         geometry = s.value('geometry')
@@ -406,15 +401,15 @@ class Viewer(QMainWindow):
         style = self.style()
 
         # Werkzeugleiste 1: Datei, Zoom, Palette
-        tb = QToolBar('Werkzeuge')
+        tb = QToolBar(tr('Werkzeuge'))
         tb.setMovable(False)
         tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.addToolBar(tb)
 
-        act_open = QAction(style.standardIcon(QStyle.StandardPixmap.SP_DialogOpenButton), 'Öffnen…', self)
+        act_open = QAction(style.standardIcon(QStyle.StandardPixmap.SP_DialogOpenButton), tr('Öffnen…'), self)
         act_open.setShortcut(QKeySequence.StandardKey.Open)
         act_open.triggered.connect(self.open_dialog)
-        self.act_reload = QAction(style.standardIcon(QStyle.StandardPixmap.SP_BrowserReload), 'Neu laden', self)
+        self.act_reload = QAction(style.standardIcon(QStyle.StandardPixmap.SP_BrowserReload), tr('Neu laden'), self)
         self.act_reload.setShortcut(QKeySequence.StandardKey.Refresh)
         self.act_reload.triggered.connect(self.reload)
         self.act_reload.setEnabled(False)
@@ -422,11 +417,11 @@ class Viewer(QMainWindow):
         tb.addAction(self.act_reload)
         tb.addSeparator()
 
-        tb.addWidget(QLabel(' Zoom '))
+        tb.addWidget(QLabel(' ' + tr('Zoom') + ' '))
         self.zoom_box = QSpinBox()
         self.zoom_box.setRange(1, 12)
         self.zoom_box.setSuffix('×')
-        self.zoom_box.setToolTip('Vergrößerung; jeder Reiter merkt sich seine eigene')
+        self.zoom_box.setToolTip(tr('Vergrößerung; jeder Reiter merkt sich seine eigene'))
         self.zoom_box.valueChanged.connect(self.set_zoom)
         tb.addWidget(self.zoom_box)
         for key, delta in ((QKeySequence.StandardKey.ZoomIn, 1), (QKeySequence.StandardKey.ZoomOut, -1)):
@@ -435,7 +430,7 @@ class Viewer(QMainWindow):
             act.triggered.connect(lambda _=False, d=delta: self.zoom_box.setValue(self.zoom_box.value() + d))
             self.addAction(act)
 
-        tb.addWidget(QLabel('  Palette '))
+        tb.addWidget(QLabel('  ' + tr('Palette') + ' '))
         self.palette_box = QComboBox()
         for key, (name, _) in PALETTES.items():
             self.palette_box.addItem(name, key)
@@ -444,52 +439,52 @@ class Viewer(QMainWindow):
         tb.addWidget(self.palette_box)
         tb.addSeparator()
         self.act_export_all = QAction(style.standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton),
-                                      'Alle exportieren…', self)
-        self.act_export_all.setToolTip('Alle Bilder des gewählten Reiters als PNG in ein Verzeichnis speichern')
+                                      tr('Alle exportieren…'), self)
+        self.act_export_all.setToolTip(tr('Alle Bilder des gewählten Reiters als PNG in ein Verzeichnis speichern'))
         self.act_export_all.triggered.connect(self.export_all)
         self.act_export_all.setEnabled(False)
         tb.addAction(self.act_export_all)
 
         # Werkzeugleiste 2: Darstellung von Menüs, Dialogen und Alerts
         self.addToolBarBreak()
-        tb2 = QToolBar('Darstellung')
+        tb2 = QToolBar(tr('Darstellung'))
         tb2.setMovable(False)
         self.addToolBar(tb2)
-        tb2.addWidget(QLabel(' Bildschirm '))
+        tb2.addWidget(QLabel(' ' + tr('Bildschirm') + ' '))
         self.screen_box = QComboBox()
         for key, mode in objdraw.SCREEN_MODES.items():
-            self.screen_box.addItem(mode.name, key)
+            self.screen_box.addItem(tr(mode.name), key)
         self.screen_box.setCurrentIndex(list(objdraw.SCREEN_MODES).index(self.screen_key))
-        self.screen_box.setToolTip('Auflösung für Alerts und Mauszeiger: Farbanzahl, Systemschrift, Bildschirmbreite,\n'
-                                   'Pixelform.\n'
-                                   'Für Menüs und Dialoge zählen von hier Systemschrift, Bildschirmbreite und\n'
-                                   'Pixelform; ihre Farbtiefe wählt man in den Reitern „Menüs“ und „Dialoge“.')
+        self.screen_box.setToolTip(tr('Auflösung für Alerts und Mauszeiger: Farbanzahl, Systemschrift, Bildschirmbreite,\n'
+                                      'Pixelform.\n'
+                                      'Für Menüs und Dialoge zählen von hier Systemschrift, Bildschirmbreite und\n'
+                                      'Pixelform; ihre Farbtiefe wählt man in den Reitern „Menüs“ und „Dialoge“.'))
         self.screen_box.currentIndexChanged.connect(self.set_screen)
         tb2.addWidget(self.screen_box)
         tb2.addSeparator()
-        self.threed_box = QCheckBox('3D-Objekte')
-        self.threed_box.setToolTip('3D-Darstellung wie EmuTOS und TOS 4; aus = klassischer Stil von TOS 1 und 2')
+        self.threed_box = QCheckBox(tr('3D-Objekte'))
+        self.threed_box.setToolTip(tr('3D-Darstellung wie EmuTOS und TOS 4; aus = klassischer Stil von TOS 1 und 2'))
         self.threed_box.setChecked(self.threed)
         self.threed_box.toggled.connect(self.set_threed)
         tb2.addWidget(self.threed_box)
         tb2.addSeparator()
 
-        tb2.addWidget(QLabel(' Hintergrund '))
+        tb2.addWidget(QLabel(' ' + tr('Hintergrund') + ' '))
         self.bg_box = QComboBox()
         for key, name in BACKGROUNDS.items():
-            self.bg_box.addItem(name, key)
+            self.bg_box.addItem(tr(name), key)
         self.bg_box.setCurrentIndex(list(BACKGROUNDS).index(self.background))
         self.bg_box.currentIndexChanged.connect(self.set_background)
         tb2.addWidget(self.bg_box)
         self.pattern_box = QComboBox()
-        self.pattern_box.setToolTip('Füllmuster des Desktops wie im EmuTOS-Dialog „Set background“ (0 = hohl, 7 = voll)')
+        self.pattern_box.setToolTip(tr('Füllmuster des Desktops wie im EmuTOS-Dialog „Set background“ (0 = hohl, 7 = voll)'))
         for n in range(8):
-            self.pattern_box.addItem(self._pattern_icon(n), f'Muster {n}', n)
+            self.pattern_box.addItem(self._pattern_icon(n), tr('Muster {n}', n=n), n)
         self.pattern_box.setCurrentIndex(self.raster_pattern)
         self.pattern_box.currentIndexChanged.connect(self.set_raster_pattern)
         self.color_box = QComboBox()
-        self.color_box.setToolTip('Farbe des Desktop-Rasters; automatisch = wie EmuTOS (1 Ebene schwarz, sonst grün).\n'
-                                  'Farben, die die Auflösung nicht hat, werden wie im AES zu Schwarz.')
+        self.color_box.setToolTip(tr('Farbe des Desktop-Rasters; automatisch = wie EmuTOS (1 Ebene schwarz, sonst grün).\n'
+                                     'Farben, die die Auflösung nicht hat, werden wie im AES zu Schwarz.'))
         self._fill_color_box()
         self.color_box.currentIndexChanged.connect(self.set_raster_color)
         self.raster_actions = [tb2.addWidget(self.pattern_box), tb2.addWidget(self.color_box)]
@@ -503,13 +498,13 @@ class Viewer(QMainWindow):
         self.info.setContentsMargins(8, 6, 8, 6)
         self.info.linkActivated.connect(self.show_warnings)
 
-        self.table = make_table(['Objekt'])
-        self.menus_table = make_table(['Baum', 'Darstellung'])
-        self.dialogs_table = make_table(['Baum', 'Darstellung'])
-        self.strings_table = make_table(['Nr.', 'Inhalt', 'Alertbox'])
-        self.cursors_table = make_table(['Zeiger', 'Darstellung', 'Maske', 'Daten'])
-        self.header_table = make_table(['Feld', 'Offset', 'Wert', 'Bedeutung'])
-        self.map_table = make_table(['Von', 'Bis', 'Länge', 'Inhalt', 'Einzelheiten'])
+        self.table = make_table([tr('Objekt|Spalte')])
+        self.menus_table = make_table([tr('Baum|Spalte'), tr('Darstellung')])
+        self.dialogs_table = make_table([tr('Baum|Spalte'), tr('Darstellung')])
+        self.strings_table = make_table([tr('Nr.'), tr('Inhalt'), tr('Alertbox')])
+        self.cursors_table = make_table([tr('Zeiger'), tr('Darstellung'), tr('Maske'), tr('Daten')])
+        self.header_table = make_table([tr('Feld'), tr('Offset'), tr('Wert'), tr('Bedeutung')])
+        self.map_table = make_table([tr('Von'), tr('Bis'), tr('Länge'), tr('Inhalt'), tr('Einzelheiten')])
         for t in (self.header_table, self.map_table):              # kompakte Zeilen
             t.verticalHeader().setDefaultSectionSize(t.fontMetrics().height() + 8)
         self.map_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -522,12 +517,12 @@ class Viewer(QMainWindow):
         top = QWidget()
         tl = QVBoxLayout(top)
         tl.setContentsMargins(6, 4, 6, 0)
-        tl.addWidget(QLabel('<b>Kopf</b>'))
+        tl.addWidget(QLabel(f'<b>{tr("Kopf")}</b>'))
         tl.addWidget(self.header_table, 1)
         bottom = QWidget()
         bl = QVBoxLayout(bottom)
         bl.setContentsMargins(6, 4, 6, 0)
-        bl.addWidget(QLabel('<b>Belegung</b>'))
+        bl.addWidget(QLabel(f'<b>{tr("Belegung")}</b>'))
         bl.addWidget(self.file_legend)
         bl.addWidget(self.file_bar)
         bl.addWidget(self.map_table, 1)
@@ -539,16 +534,16 @@ class Viewer(QMainWindow):
 
         self.tree_view = OutlineView()
         self.tree_view.setColumnCount(len(TREE_COLUMNS))
-        self.tree_view.setHeaderLabels(TREE_COLUMNS)
+        self.tree_view.setHeaderLabels([tr(c) for c in TREE_COLUMNS])
         self.tree_view.setAlternatingRowColors(True)
         self.tree_view.setUniformRowHeights(True)
         # letzte Spalte nicht auf die Fensterbreite stauchen, sonst fehlt der waagerechte Schiebebalken
         self.tree_view.header().setStretchLastSection(False)
         self.tree_view.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         tree_buttons = []
-        for text, slot in (('Alle aufklappen', self.tree_view.expandAll),
-                           ('Nur Bäume', lambda: self.tree_view.expandToDepth(0)),
-                           ('Alle zuklappen', self.tree_view.collapseAll)):
+        for text, slot in ((tr('Alle aufklappen'), self.tree_view.expandAll),
+                           (tr('Nur Bäume'), lambda: self.tree_view.expandToDepth(0)),
+                           (tr('Alle zuklappen'), self.tree_view.collapseAll)):
             button = QPushButton(text)
             button.clicked.connect(slot)
             tree_buttons.append(button)
@@ -557,45 +552,45 @@ class Viewer(QMainWindow):
         self.depth_boxes = []
         for _ in range(2):
             box = QComboBox()
-            box.setToolTip('Farbtiefe, in der Menüs und Dialoge gezeichnet werden. Schrift,\n'
-                           'Bildschirmbreite und Pixelform kommen aus „Bildschirm“.')
+            box.setToolTip(tr('Farbtiefe, in der Menüs und Dialoge gezeichnet werden. Schrift,\n'
+                              'Bildschirmbreite und Pixelform kommen aus „Bildschirm“.'))
             for planes in DIALOG_PLANES:
                 box.addItem(plane_label(planes).replace('\n', ' · '), planes)
             box.setCurrentIndex(DIALOG_PLANES.index(self.dialog_planes))
             box.currentIndexChanged.connect(self.set_dialog_planes)
             self.depth_boxes.append(box)
 
-        self.desk_box = QCheckBox('Desk-Menü ohne Accessories')
-        self.desk_box.setToolTip('Das Desk-Menü (erster Menükasten) so zeigen, wie menu_bar() es einrichtet,\n'
-                                 'wenn keine Accessories geladen sind (menu_fixup): Nur der erste Eintrag\n'
-                                 '(„Über …“) bleibt, der Kasten wird eine Zeile hoch.\n'
-                                 'Aus = alle Einträge so, wie sie in der Datei stehen.')
+        self.desk_box = QCheckBox(tr('Desk-Menü ohne Accessories'))
+        self.desk_box.setToolTip(tr('Das Desk-Menü (erster Menükasten) so zeigen, wie menu_bar() es einrichtet,\n'
+                                    'wenn keine Accessories geladen sind (menu_fixup): Nur der erste Eintrag\n'
+                                    '(„Über …“) bleibt, der Kasten wird eine Zeile hoch.\n'
+                                    'Aus = alle Einträge so, wie sie in der Datei stehen.'))
         self.desk_box.setChecked(self.desk_fixup)
         self.desk_box.toggled.connect(self.set_desk_fixup)
 
-        self.hotspot_box = QCheckBox('Hotspot zeigen')
-        self.hotspot_box.setToolTip('Den Hotspot (mf_xhot, mf_yhot) rot umrahmen: der Punkt, auf den der Zeiger zeigt')
+        self.hotspot_box = QCheckBox(tr('Hotspot zeigen'))
+        self.hotspot_box.setToolTip(tr('Den Hotspot (mf_xhot, mf_yhot) rot umrahmen: der Punkt, auf den der Zeiger zeigt'))
         self.hotspot_box.setChecked(self.show_hotspot)
         self.hotspot_box.toggled.connect(self.set_show_hotspot)
         self.load_label = QLabel()
         self.load_label.setTextFormat(Qt.TextFormat.PlainText)
 
-        self.sel_box = QCheckBox('Ausgewählt')
-        self.sel_box.setToolTip('Bilder im Zustand SELECTED zeigen, wie das AES sie zeichnet')
+        self.sel_box = QCheckBox(tr('Ausgewählt'))
+        self.sel_box.setToolTip(tr('Bilder im Zustand SELECTED zeigen, wie das AES sie zeichnet'))
         self.sel_box.toggled.connect(self.set_selected)
-        self.char_box = QCheckBox('Laufwerksbuchstaben')
-        self.char_box.setToolTip('Das Icon-Zeichen (ib_char) wie der Desktop mit der 6×6-Systemschrift einzeichnen')
+        self.char_box = QCheckBox(tr('Laufwerksbuchstaben'))
+        self.char_box.setToolTip(tr('Das Icon-Zeichen (ib_char) wie der Desktop mit der 6×6-Systemschrift einzeichnen'))
         self.char_box.setChecked(self.draw_char)
         self.char_box.toggled.connect(self.set_draw_char)
-        self.split_box = QCheckBox('Bitebenen einzeln')
-        self.split_box.setToolTip('Unter jedem Bild seine einzelnen Bitebenen und die Maske zeigen')
+        self.split_box = QCheckBox(tr('Bitebenen einzeln'))
+        self.split_box.setToolTip(tr('Unter jedem Bild seine einzelnen Bitebenen und die Maske zeigen'))
         self.split_box.setChecked(self.split)
         self.split_box.toggled.connect(self.set_split)
 
         pages = {
             'trees': (tree_buttons, self.tree_view),
-            'menus': ([QLabel('Farbtiefe '), self.depth_boxes[0], QLabel('   '), self.desk_box], self.menus_table),
-            'dialogs': ([QLabel('Farbtiefe '), self.depth_boxes[1]], self.dialogs_table),
+            'menus': ([QLabel(tr('Farbtiefe') + ' '), self.depth_boxes[0], QLabel('   '), self.desk_box], self.menus_table),
+            'dialogs': ([QLabel(tr('Farbtiefe') + ' '), self.depth_boxes[1]], self.dialogs_table),
             'strings': ([], self.strings_table),
             'images': ([self.sel_box, self.char_box, self.split_box], self.table),
             'cursors': ([self.hotspot_box, QLabel('   '), self.load_label], self.cursors_table),
@@ -604,15 +599,15 @@ class Viewer(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         for key in TABS:
-            self.tabs.addTab(self._page(*pages[key]), TAB_TITLES[key])
+            self.tabs.addTab(self._page(*pages[key]), tr(TAB_TITLES[key]))
         self.tabs.currentChanged.connect(self.tab_changed)
         last = self.settings.value('tab', TABS[0])              # zuletzt gewählter Reiter
         self.tabs.setCurrentIndex(TABS.index(last) if last in TABS else 0)
         self.tab_changed(self.tabs.currentIndex())
 
-        empty = QLabel('RSC-Datei hierher ziehen oder mit Strg+O öffnen\n\n'
-                       'Eine gleichnamige Namensdatei (HRD, DEF, RSD, DFN, RSO oder RSM) wird mitgeladen;\n'
-                       'dann erscheinen die Namen.')
+        empty = QLabel(tr('RSC-Datei hierher ziehen oder mit Strg+O öffnen\n\n'
+                          'Eine gleichnamige Namensdatei (HRD, DEF, RSD, DFN, RSO oder RSM) wird mitgeladen;\n'
+                          'dann erscheinen die Namen.'))
         empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty.setEnabled(False)
 
@@ -688,11 +683,11 @@ class Viewer(QMainWindow):
         box = self.color_box
         box.blockSignals(True)
         box.clear()
-        box.addItem('Farbe automatisch', -1)
+        box.addItem(tr('Farbe automatisch'), -1)
         for pen in range(16):
             swatch = QPixmap(14, 14)
             swatch.fill(QColor(render.pen_rgb(self.pal, pen)))
-            box.addItem(QIcon(swatch), f'Farbe {render.pen_name(pen)}', pen)
+            box.addItem(QIcon(swatch), tr('Farbe {pen}', pen=render.pen_name(pen)), pen)
         box.setCurrentIndex(self.raster_color + 1)
         box.blockSignals(False)
 
@@ -733,9 +728,9 @@ class Viewer(QMainWindow):
     def open_dialog(self):
         start = self.settings.value('lastDir', str(Path.home()))
         paths, _ = QFileDialog.getOpenFileNames(
-            self, 'Resource-Datei öffnen', start,
-            'GEM-Resource (*.rsc *.RSC *.hrd *.HRD *.def *.DEF *.rsd *.RSD *.dfn *.DFN *.rso *.RSO *.rsm *.RSM);;'
-            'Alle Dateien (*)')
+            self, tr('Resource-Datei öffnen'), start,
+            tr('GEM-Resource') + ' (*.rsc *.RSC *.hrd *.HRD *.def *.DEF *.rsd *.RSD *.dfn *.DFN *.rso *.RSO *.rsm *.RSM);;'
+            + tr('Alle Dateien') + ' (*)')
         if paths:
             self.load(paths)
 
@@ -755,7 +750,7 @@ class Viewer(QMainWindow):
             try:
                 res = rsc.parse_file(rsc_path)
             except (rsc.RscError, OSError) as e:
-                QMessageBox.warning(self, 'Datei kann nicht gelesen werden', f'{rsc_path}\n\n{e}')
+                QMessageBox.warning(self, tr('Datei kann nicht gelesen werden'), f'{rsc_path}\n\n{e}')
                 return
             self.resource, self.rsc_path = res, Path(rsc_path)
             self.cursors = mforms.find(res)
@@ -790,13 +785,13 @@ class Viewer(QMainWindow):
         menus = [t for t in res.trees if self._is_menu(t)]
         others = [t for t in res.trees if not self._is_menu(t)]
         if not res.trees:
-            no_dialogs = 'Die Datei enthält keine Objektbäume.'
+            no_dialogs = tr('Die Datei enthält keine Objektbäume.')
         else:
-            no_dialogs = 'Alle Bäume der Datei sind Menüs; sie stehen im Reiter „Menüs“.'
+            no_dialogs = tr('Alle Bäume der Datei sind Menüs; sie stehen im Reiter „Menüs“.')
         fill = {'images': (self.table, self._fill_images), 'trees': (self.tree_view, self._fill_trees),
                 'menus': (self.menus_table, lambda r: self._fill_drawings(
-                    self.menus_table, menus, 'menus', 'Die Datei enthält kein Menü: Kein Baum hat den Aufbau '
-                    'einer Menüleiste, und die Namensdatei nennt keinen als Menü.')),
+                    self.menus_table, menus, 'menus', tr('Die Datei enthält kein Menü: Kein Baum hat den Aufbau '
+                                                         'einer Menüleiste, und die Namensdatei nennt keinen als Menü.'))),
                 'dialogs': (self.dialogs_table, lambda r: self._fill_drawings(
                     self.dialogs_table, others, 'dialogs', no_dialogs)),
                 'strings': (self.strings_table, self._fill_strings),
@@ -816,8 +811,8 @@ class Viewer(QMainWindow):
                   'strings': len(res.strings), 'images': sum(len(g.items) for g in res.groups),
                   'cursors': len(self.cursors.valid) if self.cursors else 0}
         for key, n in counts.items():
-            self.tabs.setTabText(TABS.index(key), f'{TAB_TITLES[key]} ({n})')
-        self.setWindowTitle(f'{self.rsc_path.name} – {APP_NAME}')
+            self.tabs.setTabText(TABS.index(key), f'{tr(TAB_TITLES[key])} ({n})')
+        self.setWindowTitle(f'{self.rsc_path.name} – {tr(APP_NAME)}')
         self.info.setText(self._summary(res))
         self.info.show()
         self.stack.setCurrentIndex(1)
@@ -830,15 +825,15 @@ class Viewer(QMainWindow):
         cols = res.planes
         ncols = 1 + len(cols)
         t.setColumnCount(ncols)
-        t.setHorizontalHeaderLabels(['Objekt'] + [plane_label(p) for p in cols])
+        t.setHorizontalHeaderLabels([tr('Objekt|Spalte')] + [plane_label(p) for p in cols])
 
         rows: list[tuple] = []
         for g in res.groups:
             rows.append(('group', g))
             if g.error:
-                rows.append(('note', f'Fehler: {g.error}'))
+                rows.append(('note', tr('Fehler: {text}', text=g.error)))
             elif not g.items:
-                rows.append(('note', 'keine Bilder'))
+                rows.append(('note', tr('keine Bilder')))
             rows.extend(('item', g, it) for it in g.items)
         t.setRowCount(len(rows))
 
@@ -883,7 +878,7 @@ class Viewer(QMainWindow):
                 else:
                     dash = QTableWidgetItem('—')
                     dash.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    dash.setToolTip(f'keine Variante mit {plural(planes, "Ebene", "Ebenen")}')
+                    dash.setToolTip(tr('keine Variante mit {what}', what=plural(planes, 'Ebene', 'Ebenen')))
                     t.setItem(row, c, dash)
 
         t.resizeColumnsToContents()
@@ -903,15 +898,15 @@ class Viewer(QMainWindow):
             lines = [f'{s.index}' + (f' · {name}' if name else '')]
             alert = None
             if s.error:
-                lines.append(f'Fehler: {s.error}')
+                lines.append(tr('Fehler: {text}', text=s.error))
             elif alerts.is_alert(s.raw):
                 alert, img = alerts.render(s.raw, mode, self.pal, self.threed)
                 lines.append(f'Alert · {alert.icon_name}')
-                lines.append(f'{plural(len(alert.lines), "Zeile", "Zeilen")}, '
-                             f'{plural(len(alert.buttons), "Knopf", "Knöpfe")}')
+                lines.append(f"{plural(len(alert.lines), 'Zeile', 'Zeilen')}, "
+                             f"{plural(len(alert.buttons), 'Knopf', 'Knöpfe')}")
                 lines.extend(f'⚠ {w}' for w in alert.warnings)
             else:
-                lines.append(f'String · {plural(len(s.raw), "Zeichen", "Zeichen")}')
+                lines.append(f"String · {plural(len(s.raw), 'Zeichen|1', 'Zeichen|n')}")
 
             info = QTableWidgetItem('\n'.join(lines))
             info.setTextAlignment(TOP_LEFT)
@@ -919,7 +914,7 @@ class Viewer(QMainWindow):
             text = QTableWidgetItem(visible_text(s.raw))
             text.setFont(mono)
             text.setTextAlignment(TOP_LEFT)
-            text.setToolTip(f'Offset 0x{s.offset:04X}, {len(s.raw)} Byte')
+            text.setToolTip(tr('Offset {o}, {n} Byte', o=f'0x{s.offset:04X}', n=len(s.raw)))
             t.setItem(row, 1, text)
 
             if alert is not None:
@@ -971,7 +966,7 @@ class Viewer(QMainWindow):
                                         objinfo.state_names(obj.state), objinfo.details(obj)])
                 item.setData(0, Qt.ItemDataRole.UserRole, ('obj', obj.index))
                 item.setFont(2, mono)                          # RSC-Texte sind für Festbreite gesetzt
-                tip = objinfo.tooltip(obj, wchar, hchar, mode.name)
+                tip = objinfo.tooltip(obj, wchar, hchar, tr(mode.name))
                 for c in range(len(TREE_COLUMNS)):
                     item.setToolTip(c, tip)
                 if obj.flags & 0x0080:                         # HIDETREE
@@ -991,22 +986,22 @@ class Viewer(QMainWindow):
             return top
 
         for tree in res.trees:
-            title = f'Baum {tree.index}'
+            title = tr('Baum {n}', n=tree.index)
             name = self.names.trees.get(tree.index) if self.names else None
             if name:
                 title += f' · {name}'
             kind = self._tree_kind(tree)
             if kind:
-                title += f' · {kind}'
-            top = add_top(f'{title}  —  {plural(len(tree.objects), "Objekt", "Objekte")}', ('tree', tree.index))
+                title += f' · {tr(kind)}'
+            top = add_top(f"{title}  —  {plural(len(tree.objects), 'Objekt', 'Objekte')}", ('tree', tree.index))
             if tree.error:
-                note = QTreeWidgetItem([f'Fehler: {tree.error}'])
+                note = QTreeWidgetItem([tr('Fehler: {text}', text=tree.error)])
                 note.setForeground(0, bad)
                 top.addChild(note)
             elif tree.root is not None:
                 add_objects(top, tree.root, tree.index)
         if res.orphans:
-            top = add_top(f'Objekte außerhalb aller Bäume  —  {plural(len(res.orphans), "Objekt", "Objekte")}',
+            top = add_top(f"{tr('Objekte außerhalb aller Bäume')}  —  {plural(len(res.orphans), 'Objekt', 'Objekte')}",
                           ('orphans', 0))
             for obj in res.orphans:
                 add_objects(top, obj, None)
@@ -1033,7 +1028,7 @@ class Viewer(QMainWindow):
         t.setRowCount(0)                       # entfernt auch alte Zellen-Widgets
         planes = self.dialog_planes
         t.setColumnCount(2)
-        t.setHorizontalHeaderLabels(['Baum', 'Darstellung · ' + plane_label(planes).replace('\n', ' · ')])
+        t.setHorizontalHeaderLabels([tr('Baum|Spalte'), tr('Darstellung') + ' · ' + plane_label(planes).replace('\n', ' · ')])
         if not trees:
             self._note_row(t, empty)
             return
@@ -1042,26 +1037,26 @@ class Viewer(QMainWindow):
         dmode = replace(mode, key=f'{mode.key}/{planes}', planes=planes)   # Schrift aus „Bildschirm“
         zoom = self.zooms[tab]
         for row, tree in enumerate(trees):
-            lines = [f'Baum {tree.index}']
+            lines = [tr('Baum {n}', n=tree.index)]
             name = self.names.trees.get(tree.index) if self.names else None
             if name:
                 lines[0] += f' · {name}'
             kind = self._tree_kind(tree)
             if kind and tab != 'menus':
-                lines.append(kind)
+                lines.append(tr(kind))
             lines.append(plural(len(tree.objects), 'Objekt', 'Objekte'))
             fixup = self.desk_fixup and tab == 'menus'
             lay = dialogs.layout(tree, mode, self.names, desk_fixup=fixup) if tree.error is None else None
             if lay is None:
-                lines.append(f'Fehler: {tree.error}' if tree.error else 'leer')
+                lines.append(tr('Fehler: {text}', text=tree.error) if tree.error else tr('leer'))
             else:
                 if lay.menu:
-                    lines.append(f'Leiste und {plural(lay.menu, "Menükasten", "Menükästen")}')
+                    lines.append(tr('Leiste und {what}', what=plural(lay.menu, 'Menükasten', 'Menükästen')))
                     if lay.desk_fixup:
-                        lines.append('Desk-Menü ohne Accessories')
+                        lines.append(tr('Desk-Menü ohne Accessories'))
                 elif tab == 'menus':
-                    lines.append('ohne Aufbau einer Menüleiste,\ngezeichnet ab der Wurzel')
-                lines.append(f'{lay.w}×{lay.h} Pixel')
+                    lines.append(tr('ohne Aufbau einer Menüleiste,\ngezeichnet ab der Wurzel'))
+                lines.append(tr('{w}×{h} Pixel', w=lay.w, h=lay.h))
                 key = (tree.index, self.screen_key, self.threed, planes, lay.desk_fixup)
                 view = BitmapView(None, zoom, self, lines[0], zoom_y=zoom * mode.aspect,
                                   size=(lay.w, lay.h),
@@ -1106,17 +1101,17 @@ class Viewer(QMainWindow):
         t.clearSpans()
         t.setRowCount(0)
         mode = self.screen_mode
-        t.setHorizontalHeaderLabels(['Zeiger', f'Darstellung · {mode.name}', 'Maske', 'Daten'])
+        t.setHorizontalHeaderLabels([tr('Zeiger'), f'{tr("Darstellung")} · {tr(mode.name)}', tr('Maske'), tr('Daten')])
         cs = self.cursors
         if cs is None:
             self.load_label.setText('')
-            self._note_row(t, 'Die Datei enthält keine Mauszeiger. EmuTOS erwartet sie als Bildblöcke mit '
-                              '2 Byte × 37 Zeilen (MFORM), wie in EMUCURS.RSC.')
+            self._note_row(t, tr('Die Datei enthält keine Mauszeiger. EmuTOS erwartet sie als Bildblöcke mit '
+                                 '2 Byte × 37 Zeilen (MFORM), wie in EMUCURS.RSC.'))
             return
         if cs.problems:
-            self.load_label.setText('✗ EmuTOS würde diese Datei nicht als EMUCURS.RSC laden: ' + '; '.join(cs.problems))
+            self.load_label.setText('✗ ' + tr('EmuTOS würde diese Datei nicht als EMUCURS.RSC laden: {why}', why='; '.join(cs.problems)))
         else:
-            self.load_label.setText('✓ EmuTOS würde diese Datei als EMUCURS.RSC laden')
+            self.load_label.setText('✓ ' + tr('EmuTOS würde diese Datei als EMUCURS.RSC laden'))
 
         t.setRowCount(len(cs.forms))
         zoom, small = self.zooms['cursors'], max(1, self.zooms['cursors'] // 2)
@@ -1125,19 +1120,19 @@ class Viewer(QMainWindow):
             lines = [title]
             if f.free_index is not None:
                 name = self.names.images.get(f.free_index) if self.names else None
-                lines.append(f'freies Bild {f.free_index}' + (f' · {name}' if name else ''))
+                lines.append(tr('freies Bild {n}', n=f.free_index) + (f' · {name}' if name else ''))
             if f.error:
                 lines.append(f.error)
             else:
-                lines.append(f'Hotspot {f.hot[0]}, {f.hot[1]}')
-                lines.append(f'Maske {cursor_pen(f.mask_color)}')
-                lines.append(f'Daten {cursor_pen(f.data_color)}')
+                lines.append(tr('Hotspot {x}, {y}', x=f.hot[0], y=f.hot[1]))
+                lines.append(tr('Maske {pen}', pen=cursor_pen(f.mask_color)))
+                lines.append(tr('Daten {pen}', pen=cursor_pen(f.data_color)))
                 lines.extend(f'⚠ {n}' for n in f.notes())
                 overlay = self._hotspot_overlay(f.hot)
                 view = BitmapView(mforms.render_form(f, mode.planes, self.pal), zoom, self, title,
                                   zoom_y=zoom * mode.aspect, bg_planes=mode.planes, overlay=overlay)
                 t.setCellWidget(row, 1, self._cell(view))
-                for col, label, words in ((2, 'Maske', f.mask), (3, 'Daten', f.data)):
+                for col, label, words in ((2, tr('Maske'), f.mask), (3, tr('Daten'), f.data)):
                     bits = BitmapView(render.render_bits(mforms.bits(words), label), small, self,
                                       f'{title} · {label}', with_background=False,
                                       zoom_y=small * mode.aspect, overlay=overlay)
@@ -1155,7 +1150,7 @@ class Viewer(QMainWindow):
             try:
                 self.file_map = filemap.build(res, self.rsc_path.read_bytes())
             except OSError as e:
-                self.file_legend.setText(f'Datei nicht lesbar: {e}')
+                self.file_legend.setText(tr('Datei nicht lesbar: {e}', e=e))
                 return
         fm = self.file_map
         mono = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
@@ -1193,8 +1188,8 @@ class Viewer(QMainWindow):
         for cat, (name, color) in filemap.CATEGORIES.items():
             total = fm.total(cat)
             if total:
-                parts.append(f'<span style="color:#{color:06X}">■</span> {name} {num(total)}')
-        self.file_legend.setText(f'{num(fm.size)} Byte: ' + ' · '.join(parts))
+                parts.append(f'<span style="color:#{color:06X}">■</span> {tr(name)} {num(total)}')
+        self.file_legend.setText(tr('{n} Byte:', n=num(fm.size)) + ' ' + ' · '.join(parts))
         self.file_bar.set_map(fm)
 
         # Bereiche
@@ -1204,10 +1199,10 @@ class Viewer(QMainWindow):
             if len(reg.labels) <= 4:
                 detail = ', '.join(reg.labels)
             else:
-                detail = f'{num(len(reg.labels))} Einträge: {reg.labels[0]} … {reg.labels[-1]}'
+                detail = tr('{n} Einträge: {first} … {last}', n=num(len(reg.labels)), first=reg.labels[0], last=reg.labels[-1])
             if reg.note:
                 detail = f'{detail} · {reg.note}' if detail else reg.note
-            tip = '\n'.join(reg.labels[:40]) + (f'\n… und {len(reg.labels) - 40} weitere' if len(reg.labels) > 40 else '')
+            tip = '\n'.join(reg.labels[:40]) + ('\n' + tr('… und {n} weitere', n=len(reg.labels) - 40) if len(reg.labels) > 40 else '')
             swatch = QPixmap(12, 12)
             swatch.fill(QColor(f'#{filemap.CATEGORIES[reg.cat][1]:06X}'))
             kind = cell(reg.name)
@@ -1284,7 +1279,7 @@ class Viewer(QMainWindow):
             title += f' · {self.names.trees[g.index]}'
         count = plural(len(g.items), 'Bild', 'Bilder')
         if g.kind == 'tree' and not g.error:
-            return f'{title}  —  {count}, {plural(g.object_count, "Objekt", "Objekte")}'
+            return f"{title}  —  {count}, {plural(g.object_count, 'Objekt', 'Objekte')}"
         return f'{title}  —  {count}'
 
     def _item_info(self, it: rsc.Item) -> str:
@@ -1294,53 +1289,53 @@ class Viewer(QMainWindow):
             if name:
                 lines.append(name)
         if it.kind == 'error':
-            lines.append(f'Fehler: {it.error}')
+            lines.append(tr('Fehler: {text}', text=it.error))
             return '\n'.join(lines)
         if it.text:
-            lines.append(f'„{it.text}“')
+            lines.append(quote(it.text))
         size = f'{it.w}×{it.h}'
         if it.kind == 'image':
-            size += f' · Farbe {render.pen_name(it.color)}'
+            size += ' · ' + tr('Farbe {pen}', pen=render.pen_name(it.color))
         if it.char:
-            size += f' · Zeichen „{rsc.atari_chr(it.char)}“ ({it.xchar}, {it.ychar})'
+            size += ' · ' + tr('Zeichen „{c}“ ({x}, {y})', c=rsc.atari_chr(it.char), x=it.xchar, y=it.ychar)
         lines.append(size)
         if it.kind != 'image' and (it.fg, it.bg) != (1, 0):
-            lines.append(f'Vordergrund {it.fg}, Hintergrund {it.bg}')
+            lines.append(tr('Vordergrund {fg}, Hintergrund {bg}', fg=it.fg, bg=it.bg))
         if any(v.sel_data is not None for v in it.variants.values()):
-            lines.append('mit eigener Ausgewählt-Darstellung')
+            lines.append(tr('mit eigener Ausgewählt-Darstellung'))
         if it.kind == 'image' and self.cursors:
             f = next((f for f in self.cursors.valid if f.item.offset == it.offset), None)
             if f is not None:
-                lines.append(f'Mauszeiger {f.name or f.index}, siehe Reiter „Mauszeiger“')
+                lines.append(tr('Mauszeiger {name}, siehe Reiter „Mauszeiger“', name=f.name or f.index))
         return '\n'.join(lines)
 
     def _summary(self, res: rsc.Resource) -> str:
         items = [it for g in res.groups for it in g.items]
         kinds = {k: sum(1 for it in items if it.kind == k) for k in ('cicon', 'icon', 'image')}
         detail = ', '.join(plural(n, one, many) for n, one, many in (
-            (kinds['cicon'], 'Farb-Icon', 'Farb-Icons'), (kinds['icon'], 'Icon', 'Icons'),
-            (kinds['image'], 'Bitmap', 'Bitmaps')) if n)
+            (kinds['cicon'], N_('Farb-Icon'), N_('Farb-Icons')), (kinds['icon'], N_('Icon'), N_('Icons')),
+            (kinds['image'], N_('Bitmap'), N_('Bitmaps'))) if n)
         n_alerts = sum(1 for s in res.strings if alerts.is_alert(s.raw))
         parts = [
             f'<b>{self.rsc_path.name}</b>',
-            f'{num(res.file_size)} Byte',
+            tr('{n} Byte', n=num(res.file_size)),
             res.endian,
-            ('großes Format (32 Bit)' if res.large else 'Standardformat')
-            + (' mit Farb-Icons' if res.extended else ''),
+            (tr('großes Format (32 Bit)') if res.large else tr('Standardformat'))
+            + (tr(' mit Farb-Icons') if res.extended else ''),
             plural(res.header['ntree'], 'Baum', 'Bäume'),
             plural(res.object_count, 'Objekt', 'Objekte'),
             plural(len(items), 'Bild', 'Bilder') + (f' ({detail})' if detail else ''),
             plural(len(res.strings), 'freier String', 'freie Strings')
-            + (f' ({plural(n_alerts, "Alert", "Alerts")})' if n_alerts else ''),
-            'Ebenen: ' + ', '.join(map(str, res.planes)),
+            + (f" ({plural(n_alerts, 'Alert', 'Alerts')})" if n_alerts else ''),
+            tr('Ebenen: {list}', list=', '.join(map(str, res.planes))),
         ]
         if self.cursors and self.cursors.valid:
-            parts.insert(-1, plural(len(self.cursors.valid), 'Mauszeiger', 'Mauszeiger'))
+            parts.insert(-1, plural(len(self.cursors.valid), 'Mauszeiger|1', 'Mauszeiger|n'))
         if self.def_path and self.names:
-            parts.append(f'Namen aus {self.def_path.name}')
+            parts.append(tr('Namen aus {name}', name=self.def_path.name))
         warnings = self._warnings()
         if warnings:
-            parts.append(f'<a href="warnings">⚠ {plural(len(warnings), "Warnung", "Warnungen")}</a>')
+            parts.append(f"<a href=\"warnings\">⚠ {plural(len(warnings), 'Warnung', 'Warnungen')}</a>")
         return ' · '.join(parts)
 
     def _warnings(self) -> list[str]:
@@ -1352,7 +1347,7 @@ class Viewer(QMainWindow):
         return w
 
     def show_warnings(self, _link: str = ''):
-        QMessageBox.information(self, 'Warnungen', '\n'.join(self._warnings()))
+        QMessageBox.information(self, tr('Warnungen|Titel'), '\n'.join(self._warnings()))
 
     # ------------------------------------------------------------------ Export
 
@@ -1360,11 +1355,11 @@ class Viewer(QMainWindow):
         """Kontextmenü eines Bildes: als PNG speichern oder kopieren, in Originalgröße oder wie angezeigt."""
         menu = QMenu(self)
         for text, slot in (
-                ('Als PNG speichern – Originalgröße…', lambda: self.save_png(view, False)),
-                ('Als PNG speichern – wie angezeigt…', lambda: self.save_png(view, True)),
+                (tr('Als PNG speichern – Originalgröße…'), lambda: self.save_png(view, False)),
+                (tr('Als PNG speichern – wie angezeigt…'), lambda: self.save_png(view, True)),
                 (None, None),
-                ('Kopieren – Originalgröße', lambda: self.copy_image(view, False)),
-                ('Kopieren – wie angezeigt', lambda: self.copy_image(view, True))):
+                (tr('Kopieren – Originalgröße'), lambda: self.copy_image(view, False)),
+                (tr('Kopieren – wie angezeigt'), lambda: self.copy_image(view, True))):
             if text is None:
                 menu.addSeparator()
             else:
@@ -1396,8 +1391,8 @@ class Viewer(QMainWindow):
         if img is None:
             return
         start = self.settings.value('exportDir') or (str(self.rsc_path.parent) if self.rsc_path else str(Path.home()))
-        path, _ = QFileDialog.getSaveFileName(self, 'Als PNG speichern', str(Path(start) / self.export_name(view, as_shown)),
-                                              'PNG-Bild (*.png)')
+        path, _ = QFileDialog.getSaveFileName(self, tr('Als PNG speichern'), str(Path(start) / self.export_name(view, as_shown)),
+                                              tr('PNG-Bild') + ' (*.png)')
         if path:
             self.write_png(img, path)
 
@@ -1406,9 +1401,9 @@ class Viewer(QMainWindow):
             path += '.png'
         if img.save(path, 'PNG'):
             self.settings.setValue('exportDir', str(Path(path).parent))
-            self.statusBar().showMessage(f'Gespeichert: {path} ({img.width()}×{img.height()} Pixel)', 6000)
+            self.statusBar().showMessage(tr('Gespeichert: {path} ({w}×{h} Pixel)', path=path, w=img.width(), h=img.height()), 6000)
             return True
-        QMessageBox.warning(self, 'Speichern fehlgeschlagen', f'{path}\n\nDie Datei ließ sich nicht schreiben.')
+        QMessageBox.warning(self, tr('Speichern fehlgeschlagen'), f'{path}\n\n' + tr('Die Datei ließ sich nicht schreiben.'))
         return False
 
     def tab_views(self, tab: str) -> list[BitmapView]:
@@ -1429,23 +1424,23 @@ class Viewer(QMainWindow):
         """Alle Bilder des gewählten Reiters als PNG in ein Verzeichnis speichern."""
         tab = self.current_tab
         views = self.tab_views(tab)
-        title = TAB_TITLES[tab]
+        title = tr(TAB_TITLES[tab])
         if not views:
-            QMessageBox.information(self, 'Alle exportieren', f'Der Reiter „{title}“ enthält keine Bilder.')
+            QMessageBox.information(self, tr('Alle exportieren'), tr('Der Reiter „{title}“ enthält keine Bilder.', title=title))
             return
         box = QMessageBox(self)
-        box.setWindowTitle('Alle exportieren')
-        box.setText(f'{plural(len(views), "Bild", "Bilder")} aus dem Reiter „{title}“ als PNG speichern.')
-        box.setInformativeText('Originalgröße: ein Pixel je Bildschirmpixel, durchsichtig, wo nichts gezeichnet ist.\n'
-                               'Wie angezeigt: mit Zoom, Pixelform, Hintergrund und Hotspot.')
+        box.setWindowTitle(tr('Alle exportieren'))
+        box.setText(tr('{what} aus dem Reiter „{title}“ als PNG speichern.', what=plural(len(views), 'Bild', 'Bilder'), title=title))
+        box.setInformativeText(tr('Originalgröße: ein Pixel je Bildschirmpixel, durchsichtig, wo nichts gezeichnet ist.\n'
+                                  'Wie angezeigt: mit Zoom, Pixelform, Hintergrund und Hotspot.'))
         subdir = f'{self.rsc_path.stem}_{title}'
-        new_dir = QCheckBox(f'In neues Unterverzeichnis „{subdir}“ speichern')
-        new_dir.setToolTip('Im gewählten Verzeichnis einen neuen Ordner anlegen; gibt es den Namen\n'
-                           'schon, wird der nächste freie genommen (…_2, …_3).')
+        new_dir = QCheckBox(tr('In neues Unterverzeichnis „{name}“ speichern', name=subdir))
+        new_dir.setToolTip(tr('Im gewählten Verzeichnis einen neuen Ordner anlegen; gibt es den Namen\n'
+                              'schon, wird der nächste freie genommen (…_2, …_3).'))
         new_dir.setChecked(self.settings.value('exportNewDir', True, type=bool))
         box.setCheckBox(new_dir)
-        original = box.addButton('Originalgröße', QMessageBox.ButtonRole.AcceptRole)
-        shown = box.addButton('Wie angezeigt', QMessageBox.ButtonRole.AcceptRole)
+        original = box.addButton(tr('Originalgröße'), QMessageBox.ButtonRole.AcceptRole)
+        shown = box.addButton(tr('Wie angezeigt'), QMessageBox.ButtonRole.AcceptRole)
         box.addButton(QMessageBox.StandardButton.Cancel)
         box.exec()
         if box.clickedButton() not in (original, shown):
@@ -1453,8 +1448,8 @@ class Viewer(QMainWindow):
         as_shown = box.clickedButton() is shown
         self.settings.setValue('exportNewDir', new_dir.isChecked())
         start = self.settings.value('exportDir') or str(self.rsc_path.parent)
-        caption = (f'Verzeichnis, in dem „{subdir}“ angelegt wird' if new_dir.isChecked()
-                   else 'Verzeichnis für die PNG-Dateien')
+        caption = (tr('Verzeichnis, in dem „{name}“ angelegt wird', name=subdir) if new_dir.isChecked()
+                   else tr('Verzeichnis für die PNG-Dateien'))
         folder = QFileDialog.getExistingDirectory(self, caption, start)
         if not folder:
             return
@@ -1464,7 +1459,7 @@ class Viewer(QMainWindow):
             try:
                 target.mkdir()
             except OSError as e:
-                QMessageBox.warning(self, 'Alle exportieren', f'{target}\n\nVerzeichnis ließ sich nicht anlegen: {e}')
+                QMessageBox.warning(self, tr('Alle exportieren'), f'{target}\n\n' + tr('Verzeichnis ließ sich nicht anlegen: {e}', e=e))
                 return
         self.export_views(views, target, as_shown, ask=True)
         self.settings.setValue('exportDir', folder)       # Elternverzeichnis vorschlagen, nicht den neuen Ordner
@@ -1491,13 +1486,13 @@ class Viewer(QMainWindow):
         existing = [n for n in names if (folder / n).exists()]
         if ask and existing:
             answer = QMessageBox.question(
-                self, 'Dateien überschreiben?',
-                f'{plural(len(existing), "Datei gibt", "Dateien gibt")} es in {folder} schon, '
-                f'z. B. {existing[0]}.\n\nÜberschreiben?')
+                self, tr('Dateien überschreiben?'),
+                tr('{what} gibt es in {folder} schon, z. B. {example}.\n\nÜberschreiben?',
+                   what=plural(len(existing), 'Datei|1', 'Dateien'), folder=folder, example=existing[0]))
             if answer != QMessageBox.StandardButton.Yes:
                 return 0
-        progress = QProgressDialog('PNG-Dateien werden gespeichert …', 'Abbrechen', 0, len(views), self)
-        progress.setWindowTitle('Alle exportieren')
+        progress = QProgressDialog(tr('PNG-Dateien werden gespeichert …'), tr('Abbrechen'), 0, len(views), self)
+        progress.setWindowTitle(tr('Alle exportieren'))
         progress.setMinimumDuration(500)
         written = 0
         failed: list[str] = []
@@ -1512,18 +1507,18 @@ class Viewer(QMainWindow):
                 written += 1
         progress.setValue(len(views))
         self.settings.setValue('exportDir', str(folder))
-        message = f'{plural(written, "PNG-Datei", "PNG-Dateien")} gespeichert in {folder}'
+        message = tr('{what} gespeichert in {folder}', what=plural(written, 'PNG-Datei', 'PNG-Dateien'), folder=folder)
         self.statusBar().showMessage(message, 8000)          # Erfolg nur in der Statuszeile
         if ask and failed:
-            QMessageBox.warning(self, 'Alle exportieren', f'{message}.\n\nNicht geschrieben: {", ".join(failed[:10])}'
-                                + (' …' if len(failed) > 10 else ''))
+            QMessageBox.warning(self, tr('Alle exportieren'), f'{message}.\n\n'
+                                + tr('Nicht geschrieben: {files}', files=', '.join(failed[:10])) + (' …' if len(failed) > 10 else ''))
         return written
 
     def copy_image(self, view: BitmapView, as_shown: bool):
         img = self.export_image(view, as_shown)
         if img is not None:
             QApplication.clipboard().setImage(img)
-            self.statusBar().showMessage(f'In die Zwischenablage kopiert ({img.width()}×{img.height()} Pixel)', 4000)
+            self.statusBar().showMessage(tr('In die Zwischenablage kopiert ({w}×{h} Pixel)', w=img.width(), h=img.height()), 4000)
 
     # ------------------------------------------------------------------ Einstellungen
 
@@ -1631,16 +1626,38 @@ class Viewer(QMainWindow):
         super().closeEvent(event)
 
 
+def take_language(argv: list[str]) -> list[str]:
+    """--lang de|en bzw. --lang=de|en aus der Befehlszeile nehmen und einstellen."""
+    out, i = [argv[0]], 1
+    while i < len(argv):
+        a = argv[i]
+        if a == '--lang' and i + 1 < len(argv):
+            i18n.set_language(argv[i + 1])
+            i += 2
+            continue
+        if a.startswith('--lang='):
+            i18n.set_language(a.split('=', 1)[1])
+        else:
+            out.append(a)
+        i += 1
+    return out
+
+
 def main() -> int:
-    app = QApplication(sys.argv)
-    app.setApplicationName(APP_NAME)
+    argv = take_language(sys.argv)
+    app = QApplication(argv)
+    app.setApplicationName(tr(APP_NAME))
+    # Qts eigene Texte (Standardknöpfe, Dateidialog) in der gewählten Sprache
+    qt_translator = QTranslator(app)
+    if qt_translator.load(f'qtbase_{i18n.LANG}', QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)):
+        app.installTranslator(qt_translator)
     # Ohne Desktop-Dateinamen kann KDE die Dateioperationen des Dateidialogs nicht bei seiner
     # Fortschrittsanzeige anmelden und meldet das auf der Konsole (kf.jobwidgets).
     app.setDesktopFileName('gem-resource-viewer')
     app.setWindowIcon(QIcon(str(Path(__file__).with_name('gem-resource-viewer.svg'))))
     viewer = Viewer()
     viewer.show()
-    args = app.arguments()[1:]
+    args = argv[1:]
     if args:
         viewer.load(args)
     return app.exec()
