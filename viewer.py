@@ -2,8 +2,10 @@
 """
 GEM-RSC-Anzeiger
 
-Zeigt alle Bilder einer GEM-Resource-Datei: senkrecht nach Bäumen gruppiert
-in Objektreihenfolge, waagerecht nach Anzahl der Bitebenen.
+Zeigt den Inhalt einer GEM-Resource-Datei:
+  - Bilder:  senkrecht nach Bäumen gruppiert in Objektreihenfolge,
+             waagerecht nach Anzahl der Bitebenen
+  - Strings: alle freien Strings; Alerts zusätzlich als Alertbox
 
 Aufruf:  python3 viewer.py [DATEI.RSC] [DATEI.DEF]
 
@@ -18,13 +20,15 @@ from array import array
 from pathlib import Path
 
 from PyQt6.QtCore import QSettings, Qt
-from PyQt6.QtGui import QAction, QColor, QFont, QImage, QKeySequence, QPainter, QPalette, QPixmap
+from PyQt6.QtGui import QAction, QColor, QFont, QFontDatabase, QImage, QKeySequence, QPainter, QPalette, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QGridLayout, QLabel,
     QMainWindow, QMessageBox, QSpinBox, QStackedWidget, QStyle, QTableWidget, QTableWidgetItem,
-    QToolBar, QVBoxLayout, QWidget,
+    QTabWidget, QToolBar, QVBoxLayout, QWidget,
 )
 
+import alerts
+import objdraw
 import render
 import rsc
 from palettes import PALETTES
@@ -39,7 +43,10 @@ BACKGROUNDS = {
     'desktop': 'Desktop (Grün)',
 }
 
+TABS = ('images', 'strings')                    # Reihenfolge der Reiter
+DEFAULT_ZOOM = {'images': 3, 'strings': 1}
 SPLIT_PER_ROW = 5          # Teilbilder pro Zeile in der zerlegten Ansicht
+TOP_LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
 
 
 def plane_label(p: int) -> str:
@@ -56,25 +63,53 @@ def plural(n: int, one: str, many: str) -> str:
     return f'{n} {one if n == 1 else many}'
 
 
+def visible_text(raw: bytes) -> str:
+    """String zum Anzeigen: Steuerzeichen als ·, sonst Atari-Zeichensatz."""
+    return ''.join('·' if c < 0x20 else rsc.atari_chr(c) for c in raw)
+
+
 def to_qimage(r: render.Rendered) -> QImage:
     # Format_ARGB32 = 32-Bit-Werte 0xAARRGGBB in Maschinen-Bytereihenfolge, wie array('I')
     buf = array('I', (0 if c is None else 0xFF000000 | c for c in r.colors))
     return QImage(buf.tobytes(), r.w, r.h, r.w * 4, QImage.Format.Format_ARGB32).copy()
 
 
+def make_table(headers: list[str]) -> QTableWidget:
+    t = QTableWidget()
+    t.verticalHeader().setVisible(False)
+    t.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+    t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    t.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    t.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+    t.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+    t.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    t.horizontalHeader().setStretchLastSection(True)
+    t.setColumnCount(len(headers))
+    t.setHorizontalHeaderLabels(headers)
+    return t
+
+
+def stretch_last(t: QTableWidget) -> None:
+    """Letzte Spalte nach resizeColumnsToContents wieder bis zum Rand ziehen."""
+    header = t.horizontalHeader()
+    header.setStretchLastSection(False)
+    header.setStretchLastSection(True)
+
+
 class BitmapView(QWidget):
     """Ein Bild in Pixelgröße × Zoom; zeigt beim Überfahren den Pixelwert in der Statuszeile."""
 
     def __init__(self, rendered: render.Rendered, zoom: int, viewer: Viewer, context: str,
-                 with_background: bool = True):
+                 with_background: bool = True, zoom_y: int | None = None):
         super().__init__()
         self.r = rendered
         self.zoom = zoom
+        self.zoom_y = zoom_y or zoom
         self.viewer = viewer
         self.context = context
         self.with_background = with_background
         self.image = to_qimage(rendered)
-        self.setFixedSize(rendered.w * zoom, rendered.h * zoom)
+        self.setFixedSize(rendered.w * self.zoom, rendered.h * self.zoom_y)
         self.setMouseTracking(True)
 
     def paintEvent(self, event):
@@ -85,7 +120,7 @@ class BitmapView(QWidget):
 
     def mouseMoveEvent(self, event):
         x = int(event.position().x()) // self.zoom
-        y = int(event.position().y()) // self.zoom
+        y = int(event.position().y()) // self.zoom_y
         if 0 <= x < self.r.w and 0 <= y < self.r.h:
             self.viewer.show_status(f'{self.context} · x {x}, y {y} · {self.r.describe(x, y)}')
 
@@ -101,18 +136,17 @@ class Cell(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 6, 8, 6)
         lay.setSpacing(4)
+        zoom = viewer.zooms['images']
 
         r = render.render(item, planes, viewer.pal, viewer.selected, viewer.draw_char)
         if r is None:
             lay.addWidget(QLabel(f'{planes} Ebenen:\nnicht darstellbar'))
         else:
-            lay.addWidget(BitmapView(r, viewer.zoom, viewer, context),
-                          alignment=Qt.AlignmentFlag.AlignLeft)
+            lay.addWidget(BitmapView(r, zoom, viewer, context), alignment=Qt.AlignmentFlag.AlignLeft)
 
         if viewer.split:
             grid = QGridLayout()
             grid.setSpacing(6)
-            zoom = max(1, viewer.zoom // 2)
             small = QFont(self.font())
             small.setPointSizeF(small.pointSizeF() * 0.85)
             for i, (label, bm) in enumerate(render.planes_of(item, planes, viewer.selected)):
@@ -120,13 +154,13 @@ class Cell(QWidget):
                 tl = QVBoxLayout(tile)
                 tl.setContentsMargins(0, 0, 0, 0)
                 tl.setSpacing(1)
-                tl.addWidget(BitmapView(render.render_bits(bm, label), zoom, viewer,
+                tl.addWidget(BitmapView(render.render_bits(bm, label), max(1, zoom // 2), viewer,
                                         context, with_background=False))
                 text = QLabel(label)
                 text.setFont(small)
                 tl.addWidget(text, alignment=Qt.AlignmentFlag.AlignHCenter)
                 row, col = divmod(i, SPLIT_PER_ROW)
-                grid.addWidget(tile, row, col, alignment=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+                grid.addWidget(tile, row, col, alignment=TOP_LEFT)
             grid.setColumnStretch(SPLIT_PER_ROW, 1)   # Restbreite rechts sammeln
             lay.addLayout(grid)
         lay.addStretch(1)                      # Inhalt oben halten, wenn die Zeile höher ist
@@ -138,13 +172,19 @@ class Viewer(QMainWindow):
         super().__init__()
         self.settings = QSettings('gem-resource-viewer', 'viewer')
         s = self.settings
-        self.zoom = max(1, min(12, int(s.value('zoom', 3))))
+        old_zoom = s.value('zoom', DEFAULT_ZOOM['images'])          # Einstellung vor den Reitern
+        self.zooms = {k: max(1, min(12, int(s.value(f'zoom/{k}', old_zoom if k == 'images' else DEFAULT_ZOOM[k]))))
+                      for k in TABS}
         self.palette_key = s.value('palette', 'falcon')
         if self.palette_key not in PALETTES:
             self.palette_key = 'falcon'
         self.background = s.value('background', 'checker')
         if self.background not in BACKGROUNDS:
             self.background = 'checker'
+        self.screen_key = s.value('screen', 'vga16')
+        if self.screen_key not in objdraw.SCREEN_MODES:
+            self.screen_key = 'vga16'
+        self.threed = s.value('threed', True, type=bool)
         self.selected = False
         self.split = s.value('split', False, type=bool)
         self.draw_char = s.value('drawChar', True, type=bool)
@@ -171,13 +211,23 @@ class Viewer(QMainWindow):
     def pal(self) -> tuple[int, ...]:
         return PALETTES[self.palette_key][1]
 
+    @property
+    def screen_mode(self) -> objdraw.ScreenMode:
+        return objdraw.SCREEN_MODES[self.screen_key]
+
+    @property
+    def current_tab(self) -> str:
+        return TABS[self.tabs.currentIndex()]
+
     def _build_ui(self):
+        style = self.style()
+
+        # Werkzeugleiste 1: Datei, Zoom, Farben, Bilder
         tb = QToolBar('Werkzeuge')
         tb.setMovable(False)
         tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.addToolBar(tb)
 
-        style = self.style()
         act_open = QAction(style.standardIcon(QStyle.StandardPixmap.SP_DialogOpenButton), 'Öffnen…', self)
         act_open.setShortcut(QKeySequence.StandardKey.Open)
         act_open.triggered.connect(self.open_dialog)
@@ -193,13 +243,14 @@ class Viewer(QMainWindow):
         self.zoom_box = QSpinBox()
         self.zoom_box.setRange(1, 12)
         self.zoom_box.setSuffix('×')
-        self.zoom_box.setValue(self.zoom)
+        self.zoom_box.setToolTip('Vergrößerung; jeder Reiter merkt sich seine eigene')
+        self.zoom_box.setValue(self.zooms[TABS[0]])
         self.zoom_box.valueChanged.connect(self.set_zoom)
         tb.addWidget(self.zoom_box)
         for key, delta in ((QKeySequence.StandardKey.ZoomIn, 1), (QKeySequence.StandardKey.ZoomOut, -1)):
             act = QAction(self)
             act.setShortcut(key)
-            act.triggered.connect(lambda _=False, d=delta: self.zoom_box.setValue(self.zoom + d))
+            act.triggered.connect(lambda _=False, d=delta: self.zoom_box.setValue(self.zoom_box.value() + d))
             self.addAction(act)
 
         tb.addWidget(QLabel('  Palette '))
@@ -234,21 +285,42 @@ class Viewer(QMainWindow):
         self.split_box.toggled.connect(self.set_split)
         tb.addWidget(self.split_box)
 
+        # Werkzeugleiste 2: Darstellung von Alerts (und später Dialogen)
+        self.addToolBarBreak()
+        tb2 = QToolBar('Darstellung')
+        tb2.setMovable(False)
+        self.addToolBar(tb2)
+        tb2.addWidget(QLabel(' Bildschirm '))
+        self.screen_box = QComboBox()
+        for key, mode in objdraw.SCREEN_MODES.items():
+            self.screen_box.addItem(mode.name, key)
+        self.screen_box.setCurrentIndex(list(objdraw.SCREEN_MODES).index(self.screen_key))
+        self.screen_box.setToolTip('Auflösung, in der Alerts gezeichnet werden: Farbanzahl und Systemschrift')
+        self.screen_box.currentIndexChanged.connect(self.set_screen)
+        tb2.addWidget(self.screen_box)
+        tb2.addSeparator()
+        self.threed_box = QCheckBox('3D-Objekte')
+        self.threed_box.setToolTip('3D-Darstellung wie EmuTOS und TOS 4; aus = klassischer Stil von TOS 1 und 2')
+        self.threed_box.setChecked(self.threed)
+        self.threed_box.toggled.connect(self.set_threed)
+        tb2.addWidget(self.threed_box)
+
+        # Inhalt
         self.info = QLabel()
         self.info.setTextFormat(Qt.TextFormat.RichText)
         self.info.setWordWrap(True)
         self.info.setContentsMargins(8, 6, 8, 6)
         self.info.linkActivated.connect(self.show_warnings)
 
-        t = self.table = QTableWidget()
-        t.verticalHeader().setVisible(False)
-        t.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        t.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        t.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        t.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
-        t.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        t.horizontalHeader().setStretchLastSection(True)
+        self.table = make_table(['Objekt'])
+        self.strings_table = make_table(['Nr.', 'Inhalt', 'Alertbox'])
+        self.strings_table.setWordWrap(True)
+
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.tabs.addTab(self.table, 'Bilder')
+        self.tabs.addTab(self.strings_table, 'Strings')
+        self.tabs.currentChanged.connect(self.tab_changed)
 
         empty = QLabel('RSC-Datei hierher ziehen oder mit Strg+O öffnen\n\n'
                        'Eine gleichnamige DEF-Datei wird mitgeladen; dann erscheinen die Namen.')
@@ -257,7 +329,7 @@ class Viewer(QMainWindow):
 
         self.stack = QStackedWidget()
         self.stack.addWidget(empty)
-        self.stack.addWidget(t)
+        self.stack.addWidget(self.tabs)
 
         central = QWidget()
         lay = QVBoxLayout(central)
@@ -332,12 +404,12 @@ class Viewer(QMainWindow):
             except (rsc.RscError, OSError) as e:
                 self.names, self.def_warning = None, f'{Path(def_path).name}: {e}'
 
-        self.rebuild(keep_position)
+        self.rebuild(keep_position=keep_position)
 
     # ------------------------------------------------------------------ Darstellung
 
-    def rebuild(self, keep_position: bool = True):
-        t = self.table
+    def rebuild(self, *tabs: str, keep_position: bool = True):
+        """Reiter neu aufbauen (ohne Angabe: alle) und die Zusammenfassung erneuern."""
         res = self.resource
         self.act_reload.setEnabled(res is not None)
         if res is None:
@@ -345,20 +417,26 @@ class Viewer(QMainWindow):
             self.info.hide()
             return
 
-        scroll = t.verticalScrollBar().value() if keep_position else 0
+        fill = {'images': (self.table, self._fill_images), 'strings': (self.strings_table, self._fill_strings)}
         self.setUpdatesEnabled(False)
         try:
-            self._fill_table(res)
+            for key in tabs or TABS:
+                table, fn = fill[key]
+                scroll = table.verticalScrollBar().value() if keep_position else 0
+                fn(res)
+                table.verticalScrollBar().setValue(scroll)
         finally:
             self.setUpdatesEnabled(True)
-        t.verticalScrollBar().setValue(scroll)
 
+        n_images = sum(len(g.items) for g in res.groups)
+        self.tabs.setTabText(0, f'Bilder ({n_images})')
+        self.tabs.setTabText(1, f'Strings ({len(res.strings)})')
         self.setWindowTitle(f'{self.rsc_path.name} – {APP_NAME}')
         self.info.setText(self._summary(res))
         self.info.show()
         self.stack.setCurrentIndex(1)
 
-    def _fill_table(self, res: rsc.Resource):
+    def _fill_images(self, res: rsc.Resource):
         t = self.table
         t.clearSpans()
         t.clear()
@@ -385,7 +463,6 @@ class Viewer(QMainWindow):
         bold.setBold(True)
         italic = QFont(t.font())
         italic.setItalic(True)
-        top_left = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
 
         for row, entry in enumerate(rows):
             if entry[0] == 'group':
@@ -405,7 +482,7 @@ class Viewer(QMainWindow):
 
             _, g, it = entry
             info = QTableWidgetItem(self._item_info(it))
-            info.setTextAlignment(top_left)
+            info.setTextAlignment(TOP_LEFT)
             t.setItem(row, 0, info)
             context = f'{g.title} · {it.label}'
             for c, planes in enumerate(cols, 1):
@@ -419,9 +496,54 @@ class Viewer(QMainWindow):
 
         t.resizeColumnsToContents()
         t.resizeRowsToContents()
-        header = t.horizontalHeader()           # letzte Spalte wieder bis zum Rand ziehen
-        header.setStretchLastSection(False)
-        header.setStretchLastSection(True)
+        stretch_last(t)
+
+    def _fill_strings(self, res: rsc.Resource):
+        t = self.strings_table
+        t.setRowCount(0)                       # entfernt auch alte Zellen-Widgets
+        t.setRowCount(len(res.strings))
+        mono = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        mode = self.screen_mode
+        zoom = self.zooms['strings']
+
+        for row, s in enumerate(res.strings):
+            name = self.names.strings.get(s.index) if self.names else None
+            lines = [f'{s.index}' + (f' · {name}' if name else '')]
+            alert = None
+            if s.error:
+                lines.append(f'Fehler: {s.error}')
+            elif alerts.is_alert(s.raw):
+                alert, img = alerts.render(s.raw, mode, self.pal, self.threed)
+                lines.append(f'Alert · {alert.icon_name}')
+                lines.append(f'{plural(len(alert.lines), "Zeile", "Zeilen")}, '
+                             f'{plural(len(alert.buttons), "Knopf", "Knöpfe")}')
+                lines.extend(f'⚠ {w}' for w in alert.warnings)
+            else:
+                lines.append(f'String · {plural(len(s.raw), "Zeichen", "Zeichen")}')
+
+            info = QTableWidgetItem('\n'.join(lines))
+            info.setTextAlignment(TOP_LEFT)
+            t.setItem(row, 0, info)
+            text = QTableWidgetItem(visible_text(s.raw))
+            text.setFont(mono)
+            text.setTextAlignment(TOP_LEFT)
+            text.setToolTip(f'Offset 0x{s.offset:04X}, {len(s.raw)} Byte')
+            t.setItem(row, 1, text)
+
+            if alert is not None:
+                box = QWidget()
+                lay = QVBoxLayout(box)
+                lay.setContentsMargins(8, 6, 8, 6)
+                lay.addWidget(BitmapView(img, zoom, self, f'String {s.index}', zoom_y=zoom * mode.aspect),
+                              alignment=TOP_LEFT)
+                lay.addStretch(1)
+                t.setCellWidget(row, 2, box)
+
+        t.resizeColumnToContents(0)
+        t.setColumnWidth(1, 30 * t.fontMetrics().horizontalAdvance('M'))
+        t.resizeColumnToContents(2)
+        t.resizeRowsToContents()
+        stretch_last(t)
 
     def _group_title(self, g: rsc.Group) -> str:
         title = g.title
@@ -461,14 +583,18 @@ class Viewer(QMainWindow):
         detail = ', '.join(plural(n, one, many) for n, one, many in (
             (kinds['cicon'], 'Farb-Icon', 'Farb-Icons'), (kinds['icon'], 'Icon', 'Icons'),
             (kinds['image'], 'Bitmap', 'Bitmaps')) if n)
+        n_alerts = sum(1 for s in res.strings if alerts.is_alert(s.raw))
         parts = [
             f'<b>{self.rsc_path.name}</b>',
             f'{num(res.file_size)} Byte',
             res.endian,
-            'erweitertes Format (Farb-Icons)' if res.extended else 'Standardformat',
+            ('großes Format (32 Bit)' if res.large else 'Standardformat')
+            + (' mit Farb-Icons' if res.extended else ''),
             plural(res.header['ntree'], 'Baum', 'Bäume'),
             plural(res.object_count, 'Objekt', 'Objekte'),
             plural(len(items), 'Bild', 'Bilder') + (f' ({detail})' if detail else ''),
+            plural(len(res.strings), 'freier String', 'freie Strings')
+            + (f' ({plural(n_alerts, "Alert", "Alerts")})' if n_alerts else ''),
             'Ebenen: ' + ', '.join(map(str, res.planes)),
         ]
         if self.def_path and self.names:
@@ -489,10 +615,16 @@ class Viewer(QMainWindow):
 
     # ------------------------------------------------------------------ Einstellungen
 
+    def tab_changed(self, _index: int):
+        self.zoom_box.blockSignals(True)
+        self.zoom_box.setValue(self.zooms[self.current_tab])
+        self.zoom_box.blockSignals(False)
+
     def set_zoom(self, value: int):
-        self.zoom = value
-        self.settings.setValue('zoom', value)
-        self.rebuild()
+        tab = self.current_tab
+        self.zooms[tab] = value
+        self.settings.setValue(f'zoom/{tab}', value)
+        self.rebuild(tab)
 
     def set_palette(self, index: int):
         self.palette_key = self.palette_box.itemData(index)
@@ -503,20 +635,31 @@ class Viewer(QMainWindow):
         self.background = self.bg_box.itemData(index)
         self.settings.setValue('background', self.background)
         self.table.viewport().update()
+        self.strings_table.viewport().update()
+
+    def set_screen(self, index: int):
+        self.screen_key = self.screen_box.itemData(index)
+        self.settings.setValue('screen', self.screen_key)
+        self.rebuild('strings')
+
+    def set_threed(self, on: bool):
+        self.threed = on
+        self.settings.setValue('threed', on)
+        self.rebuild('strings')
 
     def set_selected(self, on: bool):
         self.selected = on
-        self.rebuild()
+        self.rebuild('images')
 
     def set_draw_char(self, on: bool):
         self.draw_char = on
         self.settings.setValue('drawChar', on)
-        self.rebuild()
+        self.rebuild('images')
 
     def set_split(self, on: bool):
         self.split = on
         self.settings.setValue('split', on)
-        self.rebuild()
+        self.rebuild('images')
 
     # ------------------------------------------------------------------ Ereignisse
 

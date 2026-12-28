@@ -54,6 +54,10 @@ def atari_chr(c: int) -> str:
     return ATARI_HIGH[c - 0x80] if c - 0x80 < len(ATARI_HIGH) else '·'
 
 
+def atari_decode(raw: bytes) -> str:
+    return ''.join(map(atari_chr, raw))
+
+
 # --------------------------------------------------------------------------- Datentypen
 
 @dataclass(eq=False)
@@ -134,6 +138,18 @@ class Group:
 
 
 @dataclass(eq=False)
+class FreeString:
+    index: int
+    offset: int
+    raw: bytes                   # Originalbytes (Atari-Zeichensatz), ohne NUL
+    error: str | None = None
+
+    @property
+    def text(self) -> str:
+        return atari_decode(self.raw)
+
+
+@dataclass(eq=False)
 class Resource:
     endian: str
     header: dict[str, int]
@@ -144,12 +160,17 @@ class Resource:
     groups: list[Group]
     planes: list[int]
     warnings: list[str]
+    strings: list[FreeString] = field(default_factory=list)
+    large: bool = False          # großes Format mit 32-Bit-Offsets
 
 
 @dataclass(eq=False)
 class DefNames:
     trees: dict[int, str]
     objects: dict[tuple[int, int], str]
+    strings: dict[int, str] = field(default_factory=dict)     # freie Strings und Alerts
+    images: dict[int, str] = field(default_factory=dict)      # freie Bilder
+    tree_types: dict[int, int] = field(default_factory=dict)  # DEF_MENU, DEF_DIALOG …
 
 
 # --------------------------------------------------------------------------- Lesen
@@ -186,8 +207,15 @@ class Reader:
         """Nullterminierte Zeichenkette im Atari-Zeichensatz."""
         if not o or o >= self.len:
             return ''
-        raw = self.data[o:o + limit].split(b'\0', 1)[0]
-        return ''.join(map(atari_chr, raw))
+        return atari_decode(self.data[o:o + limit].split(b'\0', 1)[0])
+
+    def cstr(self, o: int, limit: int = 1024) -> bytes:
+        """Nullterminierte Zeichenkette als Bytes; Fehler, wenn das Ende fehlt."""
+        self.check(o, 1)
+        end = self.data.find(b'\0', o, o + limit)
+        if end < 0:
+            raise RscError(f'Zeichenkette bei {hexoff(o)} ohne Ende (NUL) innerhalb von {limit} Byte')
+        return self.data[o:end]
 
     def bitmap(self, o: int, w: int, h: int, stride: int, planes: int) -> Bitmap:
         """Bitmap lesen; bei PC-GEM (Little-Endian) sind die Bildwörter byteweise vertauscht."""
@@ -203,6 +231,15 @@ class Reader:
 
 
 def _read_header(r: Reader) -> dict[str, int]:
+    """
+    Standardkopf: 18 Wörter. Großes Format für Dateien über 64 KB (rsh_vrsn & 3 == 3,
+    z. B. ORCS, ResourceMaster, Interface): Version, Kennung, dann 17 Langwörter.
+    """
+    vrsn = r.w(0)
+    if vrsn & 3 == 3:
+        h = {'vrsn': vrsn, 'extvrsn': r.w(2)}
+        h.update({name: r.l(4 + 4 * i) for i, name in enumerate(HEADER_FIELDS[1:])})
+        return h
     return {name: r.w(i * 2) for i, name in enumerate(HEADER_FIELDS)}
 
 
@@ -217,8 +254,6 @@ def _header_problems(h: dict[str, int], size: int) -> list[str]:
                          ('trindex', 'ntree', 4), ('frstr', 'nstring', 4), ('frimg', 'nimages', 4)):
         if h[off] > size or h[off] + h[cnt] * sz > size:
             p.append(f'rsh_{off} + rsh_{cnt} liegt außerhalb der Datei')
-    if not (h['ntree'] or h['nimages'] or h['nib'] or h['nbb']):
-        p.append('weder Bäume noch Bilder enthalten')
     return p
 
 
@@ -382,7 +417,11 @@ def parse(data: bytes) -> Resource:
     candidates = []
     for little in (False, True):
         r = Reader(data, little)
-        h = _read_header(r)
+        try:
+            h = _read_header(r)
+        except RscError as e:
+            candidates.append((r, {}, [str(e)]))
+            continue
         candidates.append((r, h, _header_problems(h, size)))
     try:
         r, h, _ = next(c for c in candidates if not c[2])
@@ -391,7 +430,17 @@ def parse(data: bytes) -> Resource:
 
     warnings: list[str] = []
     extended = bool(h['vrsn'] & 4)
+    large = 'extvrsn' in h
     objects = [_read_object(r, h['object'], i) for i in range(h['nobs'])]
+
+    # Manche Editoren (z. B. ResourceMaster 3) schreiben die Farb-Icon-Erweiterung,
+    # ohne Bit 2 in rsh_vrsn zu setzen. Erkennbar ist sie an der Dateigröße, die
+    # als erstes Langwort hinter rsh_rssize steht.
+    if not extended and any(o.type == G_CICON for o in objects):
+        ext = h['rssize']
+        if ext + 8 <= size and r.l(ext) == size:
+            extended = True
+            warnings.append('Farb-Icon-Erweiterung vorhanden, obwohl rsh_vrsn sie nicht ankündigt')
 
     cicons: list[dict] = []
     if extended:
@@ -490,38 +539,59 @@ def parse(data: bytes) -> Resource:
         for it in g.items:
             planes.update(it.variants)
 
+    # Freie Strings (darunter die Alerts)
+    strings: list[FreeString] = []
+    for i in range(h['nstring']):
+        o = 0
+        try:
+            o = r.l(h['frstr'] + 4 * i)
+            strings.append(FreeString(i, o, r.cstr(o)))
+        except RscError as e:
+            warnings.append(f'Freier String {i}: {e}')
+            strings.append(FreeString(i, o, b'', str(e)))
+
     return Resource(
         endian='Little-Endian (PC-GEM)' if r.little else 'Big-Endian (Atari)',
         header=h, extended=extended, file_size=size,
         object_count=len(objects), cicon_count=len(cicons),
-        groups=groups, planes=sorted(planes), warnings=warnings,
+        groups=groups, planes=sorted(planes), warnings=warnings, strings=strings, large=large,
     )
+
+
+DEF_UNKNOWN, DEF_PANEL, DEF_MENU, DEF_DIALOG, DEF_ALERT, DEF_STRING, DEF_IMAGE = range(7)
 
 
 def parse_def(data: bytes) -> DefNames:
     """
     *.DEF des Atari-RCS: Wort Anzahl, dann je Eintrag 16 Byte:
-      +0 Wort (unbenutzt) · +2 Wort Index · +4 Art · +5 Typ · +6 Name (10)
-    Art 0 = Baum (Index = Baumnummer), Art 1 = Objekt (Index = Baum·256 + Objekt).
-    Baumtypen: 0 unbekannt, 1 Panel, 2 Menü, 3 Dialog, 4 Alert, 5 freier Baum.
+      +0 Wort (unbenutzt) · +2 Wort Index · +4 Art · +5 Typ · +6 Name (bis 8 Zeichen + NUL)
+    Art 1 = Objekt, Index = Baum·256 + Objekt.
+    Art 0 = Baum oder freies Element, je nach Typ:
+      0 unbekannt, 1 Panel, 2 Menü, 3 Dialog (Index = Baumnummer),
+      4 Alert, 5 freier String (Index in rsh_frstr), 6 freies Bild (Index in rsh_frimg).
+    Manche RCS (z. B. das von EmuTOS) lassen die letzten 2 Byte des letzten Eintrags weg.
     """
     r = Reader(data, little=False)
     count = r.w(0)
-    if 2 + count * 16 > r.len:
+    if count * 16 > r.len:
         raise RscError('DEF-Datei: Anzahl der Einträge passt nicht zur Dateigröße')
-    trees: dict[int, str] = {}
-    objects: dict[tuple[int, int], str] = {}
+    names = DefNames({}, {})
     for i in range(count):
         e = 2 + i * 16
         index, kind, typ = r.w(e + 2), r.b(e + 4), r.b(e + 5)
-        name = r.str(e + 6, 10)
+        name = r.str(e + 6, 9)
         if not name:
             continue
-        if kind == 0 and typ != 4:
-            trees[index] = name
-        elif kind == 1:
-            objects[(index >> 8, index & 0xff)] = name
-    return DefNames(trees, objects)
+        if kind == 1:
+            names.objects[(index >> 8, index & 0xff)] = name
+        elif typ in (DEF_ALERT, DEF_STRING):
+            names.strings[index] = name
+        elif typ == DEF_IMAGE:
+            names.images[index] = name
+        else:
+            names.trees[index] = name
+            names.tree_types[index] = typ
+    return names
 
 
 def parse_file(path: str | Path) -> Resource:

@@ -19,7 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
-import font6x6
+from fonts import FONT_6X6
 from palettes import VDI_NAMES, VDI_TO_HW
 from rsc import Bitmap, Item, Variant, atari_chr
 
@@ -84,11 +84,10 @@ def render(item: Item, planes: int, pal: tuple[int, ...], selected: bool = False
 def char_pixels(item: Item, w: int, h: int) -> set[int]:
     """Pixelindizes (y*w+x) des Icon-Zeichens, auf das Bild beschnitten."""
     out = set()
-    base = item.char * font6x6.HEIGHT
-    for gy in range(font6x6.HEIGHT):
-        bits = font6x6.GLYPHS[base + gy]
+    for gy in range(FONT_6X6.height):
+        bits = FONT_6X6.row(item.char, gy)
         y = item.ychar + gy
-        for gx in range(font6x6.WIDTH):
+        for gx in range(FONT_6X6.width):
             x = item.xchar + gx
             if bits & (0x80 >> gx) and 0 <= x < w and 0 <= y < h:
                 out.add(y * w + x)
