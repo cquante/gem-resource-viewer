@@ -228,6 +228,7 @@ class Resource:
     objects: list[Object] = field(default_factory=list)      # alle, in Dateireihenfolge
     trees: list[Tree] = field(default_factory=list)
     orphans: list[Object] = field(default_factory=list)      # zu keinem Baum gehörig
+    bitblks: list[Item] = field(default_factory=list)        # alle BITBLKs in Tabellenreihenfolge
 
 
 @dataclass(eq=False)
@@ -663,12 +664,24 @@ def parse(data: bytes) -> Resource:
             warnings.append(f'Freier String {i}: {e}')
             strings.append(FreeString(i, o, b'', str(e)))
 
+    # Alle BITBLKs in der Reihenfolge der Tabelle (so nummeriert sie z. B. EmuTOS
+    # beim Laden der Mauszeiger); Fehler sind oben schon als Warnung gemeldet
+    bitblks: list[Item] = []
+    for i in range(h['nbb']):
+        item = Item(f'BITBLK {i}', 'BITBLK')
+        try:
+            for k, v in _parse_bitblk(r, h['bitblk'] + i * SIZEOF_BITBLK).items():
+                setattr(item, k, v)
+        except RscError as e:
+            item.kind, item.error, item.offset = 'error', str(e), h['bitblk'] + i * SIZEOF_BITBLK
+        bitblks.append(item)
+
     return Resource(
         endian='Little-Endian (PC-GEM)' if r.little else 'Big-Endian (Atari)',
         header=h, extended=extended, file_size=size,
         object_count=len(objects), cicon_count=len(cicons),
         groups=groups, planes=sorted(planes), warnings=warnings, strings=strings, large=large,
-        objects=objects, trees=trees, orphans=orphan_objects,
+        objects=objects, trees=trees, orphans=orphan_objects, bitblks=bitblks,
     )
 
 

@@ -10,6 +10,7 @@ Zeigt den Inhalt einer GEM-Resource-Datei:
   - Strings: alle freien Strings; Alerts zusätzlich als Alertbox
   - Bilder:  senkrecht nach Bäumen gruppiert in Objektreihenfolge,
              waagerecht nach Anzahl der Bitebenen
+  - Mauszeiger: Zeigerdateien wie EMUCURS.RSC, gezeichnet wie vom VDI, mit Hotspot
 
 Aufruf:  python3 viewer.py [DATEI.RSC] [DATEI.DEF]
 
@@ -25,9 +26,9 @@ from array import array
 from dataclasses import replace
 from pathlib import Path
 
-from PyQt6.QtCore import QSettings, Qt
+from PyQt6.QtCore import QRectF, QSettings, Qt
 from PyQt6.QtGui import (QAction, QColor, QFont, QFontDatabase, QIcon, QImage, QKeySequence, QPainter,
-                         QPalette, QPixmap)
+                         QPalette, QPen, QPixmap)
 from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QGridLayout, QLabel,
     QHBoxLayout, QMainWindow, QMessageBox, QPushButton, QSpinBox, QStackedWidget, QStyle,
@@ -37,6 +38,7 @@ from PyQt6.QtWidgets import (
 
 import alerts
 import dialogs
+import mforms
 import objdraw
 import objinfo
 import render
@@ -53,9 +55,11 @@ BACKGROUNDS = {
     'desktop': 'Desktop-Raster',
 }
 
-TABS = ('trees', 'menus', 'dialogs', 'strings', 'images')    # Reihenfolge der Reiter
-TAB_TITLES = {'trees': 'Bäume', 'menus': 'Menüs', 'dialogs': 'Dialoge', 'strings': 'Strings', 'images': 'Bilder'}
-DEFAULT_ZOOM = {'menus': 1, 'dialogs': 1, 'strings': 1, 'images': 3}   # Reiter mit Grafik
+TABS = ('trees', 'menus', 'dialogs', 'strings', 'images', 'cursors')    # Reihenfolge der Reiter
+TAB_TITLES = {'trees': 'Bäume', 'menus': 'Menüs', 'dialogs': 'Dialoge', 'strings': 'Strings', 'images': 'Bilder',
+              'cursors': 'Mauszeiger'}
+DEFAULT_ZOOM = {'menus': 1, 'dialogs': 1, 'strings': 1, 'images': 3, 'cursors': 8}   # Reiter mit Grafik
+HOTSPOT_COLOR = QColor('#e00000')
 DIALOG_PLANES = (1, 2, 4, 8)          # wählbare Farbtiefen für Menüs und Dialoge (2 bis 256 Farben)
 TREE_KINDS = {0: 'unbekannt', 1: 'Panel', 2: 'Menü', 3: 'Dialog', 5: 'freier Baum'}
 TREE_COLUMNS = ['Objekt', 'Typ', 'Inhalt', 'Position', 'Größe', 'Flags', 'Status', 'ob_spec']
@@ -75,6 +79,11 @@ def num(n: int) -> str:
 
 def plural(n: int, one: str, many: str) -> str:
     return f'{n} {one if n == 1 else many}'
+
+
+def cursor_pen(pen: int) -> str:
+    """VDI-Farbe eines Mauszeigers; dort sind auch Farben ab 16 möglich."""
+    return render.pen_name(pen) if 0 <= pen < 16 else f'VDI {pen}'
 
 
 def visible_text(raw: bytes) -> str:
@@ -147,10 +156,11 @@ class BitmapView(QWidget):
     def __init__(self, rendered: render.Rendered | None, zoom: int, viewer: Viewer, context: str,
                  with_background: bool = True, zoom_y: int | None = None,
                  size: tuple[int, int] | None = None, factory=None, on_click=None,
-                 bg_planes: int | None = None):
+                 bg_planes: int | None = None, overlay=None):
         """
         Entweder `rendered` oder `size` + `factory` (zeichnet erst beim ersten Anzeigen).
         bg_planes: Ebenenzahl für das Desktop-Raster (ohne Angabe: gewählte Bildschirmart).
+        overlay: overlay(painter, view) zeichnet nach dem Bild noch etwas darüber.
         """
         super().__init__()
         self.r = rendered
@@ -162,6 +172,7 @@ class BitmapView(QWidget):
         self.context = context
         self.with_background = with_background
         self.bg_planes = bg_planes
+        self.overlay = overlay
         self.image = to_qimage(rendered) if rendered is not None else None
         w, h = (rendered.w, rendered.h) if rendered is not None else size
         self.setFixedSize(w * self.zoom, h * self.zoom_y)
@@ -181,6 +192,8 @@ class BitmapView(QWidget):
             self.viewer.paint_background(p, self.rect(), self)
         if self.ensure():
             p.drawImage(self.rect(), self.image)  # ohne Glättung: harte Pixelkanten
+        if self.overlay is not None:
+            self.overlay(p, self)
 
     def _pixel(self, event) -> tuple[int, int] | None:
         if self.r is None:
@@ -287,11 +300,13 @@ class Viewer(QMainWindow):
         self.split = s.value('split', False, type=bool)
         self.draw_char = s.value('drawChar', True, type=bool)
         self.desk_fixup = s.value('deskFixup', True, type=bool)
+        self.show_hotspot = s.value('showHotspot', True, type=bool)
         self.dialog_planes = int(s.value('dialogPlanes', 4))
         if self.dialog_planes not in DIALOG_PLANES:
             self.dialog_planes = 4
 
         self.resource: rsc.Resource | None = None
+        self.cursors: mforms.CursorSet | None = None
         self._dialog_cache: dict[tuple, objdraw.Screen] = {}
         self.rsc_path: Path | None = None
         self.def_path: Path | None = None
@@ -374,7 +389,8 @@ class Viewer(QMainWindow):
         for key, mode in objdraw.SCREEN_MODES.items():
             self.screen_box.addItem(mode.name, key)
         self.screen_box.setCurrentIndex(list(objdraw.SCREEN_MODES).index(self.screen_key))
-        self.screen_box.setToolTip('Auflösung für Alerts: Farbanzahl, Systemschrift, Bildschirmbreite.\n'
+        self.screen_box.setToolTip('Auflösung für Alerts und Mauszeiger: Farbanzahl, Systemschrift, Bildschirmbreite,\n'
+                                   'Pixelform.\n'
                                    'Für Menüs und Dialoge zählen von hier Systemschrift, Bildschirmbreite und\n'
                                    'Pixelform; ihre Farbtiefe wählt man in den Reitern „Menüs“ und „Dialoge“.')
         self.screen_box.currentIndexChanged.connect(self.set_screen)
@@ -420,6 +436,7 @@ class Viewer(QMainWindow):
         self.menus_table = make_table(['Baum', 'Darstellung'])
         self.dialogs_table = make_table(['Baum', 'Darstellung'])
         self.strings_table = make_table(['Nr.', 'Inhalt', 'Alertbox'])
+        self.cursors_table = make_table(['Zeiger', 'Darstellung', 'Maske', 'Daten'])
         self.strings_table.setWordWrap(True)
 
         self.tree_view = OutlineView()
@@ -458,6 +475,13 @@ class Viewer(QMainWindow):
         self.desk_box.setChecked(self.desk_fixup)
         self.desk_box.toggled.connect(self.set_desk_fixup)
 
+        self.hotspot_box = QCheckBox('Hotspot zeigen')
+        self.hotspot_box.setToolTip('Den Hotspot (mf_xhot, mf_yhot) rot umrahmen: der Punkt, auf den der Zeiger zeigt')
+        self.hotspot_box.setChecked(self.show_hotspot)
+        self.hotspot_box.toggled.connect(self.set_show_hotspot)
+        self.load_label = QLabel()
+        self.load_label.setTextFormat(Qt.TextFormat.PlainText)
+
         self.sel_box = QCheckBox('Ausgewählt')
         self.sel_box.setToolTip('Bilder im Zustand SELECTED zeigen, wie das AES sie zeichnet')
         self.sel_box.toggled.connect(self.set_selected)
@@ -476,6 +500,7 @@ class Viewer(QMainWindow):
             'dialogs': ([QLabel('Farbtiefe '), self.depth_boxes[1]], self.dialogs_table),
             'strings': ([], self.strings_table),
             'images': ([self.sel_box, self.char_box, self.split_box], self.table),
+            'cursors': ([self.hotspot_box, QLabel('   '), self.load_label], self.cursors_table),
         }
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
@@ -632,6 +657,7 @@ class Viewer(QMainWindow):
                 QMessageBox.warning(self, 'Datei kann nicht gelesen werden', f'{rsc_path}\n\n{e}')
                 return
             self.resource, self.rsc_path = res, Path(rsc_path)
+            self.cursors = mforms.find(res)
             self.names = self.def_path = self.def_warning = None
             self._dialog_cache.clear()
             if def_path is None:
@@ -670,7 +696,8 @@ class Viewer(QMainWindow):
                     'einer Menüleiste, und die DEF-Datei nennt keinen als Menü.')),
                 'dialogs': (self.dialogs_table, lambda r: self._fill_drawings(
                     self.dialogs_table, others, 'dialogs', no_dialogs)),
-                'strings': (self.strings_table, self._fill_strings)}
+                'strings': (self.strings_table, self._fill_strings),
+                'cursors': (self.cursors_table, self._fill_cursors)}
         self.setUpdatesEnabled(False)
         try:
             for key in tabs or TABS:
@@ -682,7 +709,8 @@ class Viewer(QMainWindow):
             self.setUpdatesEnabled(True)
 
         counts = {'trees': len(res.trees), 'menus': len(menus), 'dialogs': len(others),
-                  'strings': len(res.strings), 'images': sum(len(g.items) for g in res.groups)}
+                  'strings': len(res.strings), 'images': sum(len(g.items) for g in res.groups),
+                  'cursors': len(self.cursors.valid) if self.cursors else 0}
         for key, n in counts.items():
             self.tabs.setTabText(TABS.index(key), f'{TAB_TITLES[key]} ({n})')
         self.setWindowTitle(f'{self.rsc_path.name} – {APP_NAME}')
@@ -897,13 +925,7 @@ class Viewer(QMainWindow):
         t.setColumnCount(2)
         t.setHorizontalHeaderLabels(['Baum', 'Darstellung · ' + plane_label(planes).replace('\n', ' · ')])
         if not trees:
-            t.setRowCount(1)
-            note = QTableWidgetItem(empty)
-            note.setForeground(self.palette().color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text))
-            t.setSpan(0, 0, 1, 2)
-            t.setItem(0, 0, note)
-            t.setColumnWidth(0, t.horizontalHeader().sectionSizeHint(0))
-            t.fit_columns()
+            self._note_row(t, empty)
             return
         t.setRowCount(len(trees))
         mode = self.screen_mode
@@ -947,6 +969,91 @@ class Viewer(QMainWindow):
         t.resizeColumnsToContents()
         t.resizeRowsToContents()
         t.fit_columns()
+
+    @staticmethod
+    def _cell(view: QWidget) -> QWidget:
+        """Bild oben links in einer Tabellenzelle."""
+        box = QWidget()
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(8, 6, 8, 6)
+        lay.addWidget(view, alignment=TOP_LEFT)
+        lay.addStretch(1)
+        return box
+
+    def _note_row(self, t: FitTable, text: str):
+        """Tabelle mit nur einer grauen Hinweiszeile über alle Spalten."""
+        t.setRowCount(1)
+        note = QTableWidgetItem(text)
+        note.setForeground(self.palette().color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text))
+        t.setSpan(0, 0, 1, t.columnCount())
+        t.setItem(0, 0, note)
+        t.setColumnWidth(0, t.horizontalHeader().sectionSizeHint(0))
+        t.fit_columns()
+
+    def _fill_cursors(self, res: rsc.Resource):
+        """Reiter „Mauszeiger“: Zeiger wie vom VDI gezeichnet, dazu Maske und Daten einzeln."""
+        t = self.cursors_table
+        t.clearSpans()
+        t.setRowCount(0)
+        mode = self.screen_mode
+        t.setHorizontalHeaderLabels(['Zeiger', f'Darstellung · {mode.name}', 'Maske', 'Daten'])
+        cs = self.cursors
+        if cs is None:
+            self.load_label.setText('')
+            self._note_row(t, 'Die Datei enthält keine Mauszeiger. EmuTOS erwartet sie als Bildblöcke mit '
+                              '2 Byte × 37 Zeilen (MFORM), wie in EMUCURS.RSC.')
+            return
+        if cs.problems:
+            self.load_label.setText('✗ EmuTOS würde diese Datei nicht als EMUCURS.RSC laden: ' + '; '.join(cs.problems))
+        else:
+            self.load_label.setText('✓ EmuTOS würde diese Datei als EMUCURS.RSC laden')
+
+        t.setRowCount(len(cs.forms))
+        zoom, small = self.zooms['cursors'], max(1, self.zooms['cursors'] // 2)
+        for row, f in enumerate(cs.forms):
+            title = f'BITBLK {f.index}' + (f' · {f.name}' if f.name else '')
+            lines = [title]
+            if f.free_index is not None:
+                name = self.names.images.get(f.free_index) if self.names else None
+                lines.append(f'freies Bild {f.free_index}' + (f' · {name}' if name else ''))
+            if f.error:
+                lines.append(f.error)
+            else:
+                lines.append(f'Hotspot {f.hot[0]}, {f.hot[1]}')
+                lines.append(f'Maske {cursor_pen(f.mask_color)}')
+                lines.append(f'Daten {cursor_pen(f.data_color)}')
+                lines.extend(f'⚠ {n}' for n in f.notes())
+                overlay = self._hotspot_overlay(f.hot)
+                view = BitmapView(mforms.render_form(f, mode.planes, self.pal), zoom, self, title,
+                                  zoom_y=zoom * mode.aspect, bg_planes=mode.planes, overlay=overlay)
+                t.setCellWidget(row, 1, self._cell(view))
+                for col, label, words in ((2, 'Maske', f.mask), (3, 'Daten', f.data)):
+                    bits = BitmapView(render.render_bits(mforms.bits(words), label), small, self,
+                                      f'{title} · {label}', with_background=False,
+                                      zoom_y=small * mode.aspect, overlay=overlay)
+                    t.setCellWidget(row, col, self._cell(bits))
+            info = QTableWidgetItem('\n'.join(lines))
+            info.setTextAlignment(TOP_LEFT)
+            t.setItem(row, 0, info)
+        t.resizeColumnsToContents()
+        t.resizeRowsToContents()
+        t.fit_columns()
+
+    def _hotspot_overlay(self, hot: tuple[int, int]):
+        """Rahmen innen um das Hotspot-Pixel, solange „Hotspot zeigen“ an ist."""
+        def paint(p: QPainter, view: BitmapView):
+            if not self.show_hotspot:
+                return
+            z, zy = view.zoom, view.zoom_y
+            width = 2 if min(z, zy) >= 6 else 1
+            pen = QPen(HOTSPOT_COLOR)
+            pen.setWidth(width)
+            pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
+            p.setPen(pen)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            half = width / 2
+            p.drawRect(QRectF(hot[0] * z + half, hot[1] * zy + half, max(0, z - width), max(0, zy - width)))
+        return paint
 
     def _draw_tree(self, lay: dialogs.Layout, key: tuple, mode: objdraw.ScreenMode) -> render.Rendered:
         scr = self._dialog_cache.get(key)
@@ -1012,6 +1119,10 @@ class Viewer(QMainWindow):
             lines.append(f'Vordergrund {it.fg}, Hintergrund {it.bg}')
         if any(v.sel_data is not None for v in it.variants.values()):
             lines.append('mit eigener Ausgewählt-Darstellung')
+        if it.kind == 'image' and self.cursors:
+            f = next((f for f in self.cursors.valid if f.item.offset == it.offset), None)
+            if f is not None:
+                lines.append(f'Mauszeiger {f.name or f.index}, siehe Reiter „Mauszeiger“')
         return '\n'.join(lines)
 
     def _summary(self, res: rsc.Resource) -> str:
@@ -1034,6 +1145,8 @@ class Viewer(QMainWindow):
             + (f' ({plural(n_alerts, "Alert", "Alerts")})' if n_alerts else ''),
             'Ebenen: ' + ', '.join(map(str, res.planes)),
         ]
+        if self.cursors and self.cursors.valid:
+            parts.insert(-1, plural(len(self.cursors.valid), 'Mauszeiger', 'Mauszeiger'))
         if self.def_path and self.names:
             parts.append(f'Namen aus {self.def_path.name}')
         warnings = self._warnings()
@@ -1093,13 +1206,13 @@ class Viewer(QMainWindow):
         self._repaint_views()
 
     def _repaint_views(self):
-        for t in (self.table, self.menus_table, self.dialogs_table, self.strings_table):
+        for t in (self.table, self.menus_table, self.dialogs_table, self.strings_table, self.cursors_table):
             t.viewport().update()
 
     def set_screen(self, index: int):
         self.screen_key = self.screen_box.itemData(index)
         self.settings.setValue('screen', self.screen_key)
-        self.rebuild('strings', 'trees', 'menus', 'dialogs')
+        self.rebuild('strings', 'trees', 'menus', 'dialogs', 'cursors')
 
     def set_dialog_planes(self, index: int):
         self.dialog_planes = DIALOG_PLANES[index]
@@ -1109,6 +1222,11 @@ class Viewer(QMainWindow):
             box.setCurrentIndex(index)
             box.blockSignals(False)
         self.rebuild('menus', 'dialogs')
+
+    def set_show_hotspot(self, on: bool):
+        self.show_hotspot = on
+        self.settings.setValue('showHotspot', on)
+        self._repaint_views()
 
     def set_desk_fixup(self, on: bool):
         self.desk_fixup = on
