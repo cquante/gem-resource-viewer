@@ -31,8 +31,11 @@ WHITE_RGB, BLACK_RGB = 0xFFFFFF, 0x000000
 class Rendered:
     w: int
     h: int
-    colors: list[int | None]                  # 0xRRGGBB oder None = transparent
+    colors: list[int | None] | None           # 0xRRGGBB oder None = transparent
     describe: Callable[[int, int], str]       # Text zum Pixel (x, y)
+    # schneller Weg für große Bilder: (Registerwerte, Deckung 0/255, Farbe je Register)
+    indexed: tuple[bytes, bytes, list[int]] | None = None
+    hit: Callable[[int, int], object] | None = None   # Objekt unter dem Pixel (für Klicks)
 
 
 def rgb_hex(c: int) -> str:

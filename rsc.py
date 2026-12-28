@@ -124,6 +124,13 @@ class Item:
     bg: int = 0
     xchar: int = 0
     ychar: int = 0
+    xicon: int = 0               # Lage von Bild und Text im Objekt (ICONBLK)
+    yicon: int = 0
+    xtext: int = 0
+    ytext: int = 0
+    wtext: int = 0
+    htext: int = 0
+    text_raw: bytes = b''        # Icontext als Originalbytes
     color: int = 1               # bi_color eines BITBLK
     variants: dict[int, Variant] = field(default_factory=dict)
     error: str | None = None
@@ -268,6 +275,12 @@ class Reader:
             return ''
         return atari_decode(self.data[o:o + limit].split(b'\0', 1)[0])
 
+    def raw(self, o: int, limit: int = 128) -> bytes:
+        """Nullterminierte Zeichenkette als Bytes, ohne Fehler bei fehlendem Ende."""
+        if not o or o >= self.len:
+            return b''
+        return self.data[o:o + limit].split(b'\0', 1)[0]
+
     def cstr(self, o: int, limit: int = 1024) -> bytes:
         """Nullterminierte Zeichenkette als Bytes; Fehler, wenn das Ende fehlt."""
         self.check(o, 1)
@@ -352,7 +365,8 @@ def _iconblk_fields(r: Reader, o: int) -> dict[str, int]:
     return dict(pmask=r.l(o), pdata=r.l(o + 4), ptext=r.l(o + 8),
                 char=ch & 0xff, fg=(ch >> 12) & 15, bg=(ch >> 8) & 15,
                 xchar=r.sw(o + 14), ychar=r.sw(o + 16),
-                wicon=r.w(o + 22), hicon=r.w(o + 24))
+                xicon=r.sw(o + 18), yicon=r.sw(o + 20), wicon=r.w(o + 22), hicon=r.w(o + 24),
+                xtext=r.sw(o + 26), ytext=r.sw(o + 28), wtext=r.w(o + 30), htext=r.w(o + 32))
 
 
 def _icon_stride(ib: dict[str, int], warnings: list[str], what: str) -> int:
@@ -366,7 +380,8 @@ def _icon_stride(ib: dict[str, int], warnings: list[str], what: str) -> int:
 
 def _icon_attrs(ib: dict[str, int]) -> dict:
     return dict(w=ib['wicon'], h=ib['hicon'], char=ib['char'], fg=ib['fg'], bg=ib['bg'],
-                xchar=ib['xchar'], ychar=ib['ychar'])
+                xchar=ib['xchar'], ychar=ib['ychar'], xicon=ib['xicon'], yicon=ib['yicon'],
+                xtext=ib['xtext'], ytext=ib['ytext'], wtext=ib['wtext'], htext=ib['htext'])
 
 
 def _parse_bitblk(r: Reader, o: int) -> dict:
@@ -381,7 +396,8 @@ def _parse_iconblk(r: Reader, o: int, warnings: list[str], what: str) -> dict:
     ib = _iconblk_fields(r, o)
     stride = _icon_stride(ib, warnings, what)
     w, h = ib['wicon'], ib['hicon']
-    return dict(kind='icon', offset=o, text=r.str(ib['ptext'], 64), **_icon_attrs(ib),
+    return dict(kind='icon', offset=o, text=r.str(ib['ptext'], 64), text_raw=r.raw(ib['ptext'], 64),
+                **_icon_attrs(ib),
                 variants={1: Variant(1, r.bitmap(ib['pdata'], w, h, stride, 1),
                                      r.bitmap(ib['pmask'], w, h, stride, 1))})
 
@@ -426,7 +442,7 @@ def _parse_cicons(r: Reader, h: dict[str, int], warnings: list[str]) -> list[dic
         variants = {1: Variant(1, r.bitmap(p, w, hh, stride, 1),
                                r.bitmap(p + pb, w, hh, stride, 1), mono=True)}
         p += 2 * pb
-        text = r.str(p, 12)
+        text, text_raw = r.str(p, 12), r.raw(p, 12)
         p += 12
 
         for _ in range(nres):
@@ -450,7 +466,7 @@ def _parse_cicons(r: Reader, h: dict[str, int], warnings: list[str]) -> list[dic
             else:
                 variants[planes] = v
 
-        icons.append(dict(kind='cicon', offset=start, cicon_index=i, text=text,
+        icons.append(dict(kind='cicon', offset=start, cicon_index=i, text=text, text_raw=text_raw,
                           variants=variants, **_icon_attrs(ib)))
     return icons
 

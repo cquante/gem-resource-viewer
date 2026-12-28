@@ -6,6 +6,7 @@ Zeigt den Inhalt einer GEM-Resource-Datei:
   - Bilder:  senkrecht nach Bäumen gruppiert in Objektreihenfolge,
              waagerecht nach Anzahl der Bitebenen
   - Bäume:   alle Objektbäume als Gliederung mit Typ, Inhalt, Lage, Flags, Status
+  - Dialoge: alle Objektbäume gezeichnet wie vom AES
   - Strings: alle freien Strings; Alerts zusätzlich als Alertbox
 
 Aufruf:  python3 viewer.py [DATEI.RSC] [DATEI.DEF]
@@ -30,6 +31,7 @@ from PyQt6.QtWidgets import (
 )
 
 import alerts
+import dialogs
 import objdraw
 import objinfo
 import render
@@ -46,8 +48,8 @@ BACKGROUNDS = {
     'desktop': 'Desktop (Grün)',
 }
 
-TABS = ('images', 'trees', 'strings')           # Reihenfolge der Reiter
-DEFAULT_ZOOM = {'images': 3, 'strings': 1}      # Reiter mit Grafik
+TABS = ('images', 'trees', 'dialogs', 'strings')    # Reihenfolge der Reiter
+DEFAULT_ZOOM = {'images': 3, 'dialogs': 1, 'strings': 1}   # Reiter mit Grafik
 TREE_KINDS = {0: 'unbekannt', 1: 'Panel', 2: 'Menü', 3: 'Dialog', 5: 'freier Baum'}
 TREE_COLUMNS = ['Objekt', 'Typ', 'Inhalt', 'Position', 'Größe', 'Flags', 'Status', 'ob_spec']
 SPLIT_PER_ROW = 5          # Teilbilder pro Zeile in der zerlegten Ansicht
@@ -74,6 +76,14 @@ def visible_text(raw: bytes) -> str:
 
 
 def to_qimage(r: render.Rendered) -> QImage:
+    if r.indexed is not None:
+        # Registerwerte als indiziertes Bild, Deckung als Alphakanal – beides rechnet Qt
+        px, cov, pal = r.indexed
+        img = QImage(px, r.w, r.h, r.w, QImage.Format.Format_Indexed8)
+        img.setColorTable([0xFF000000 | c for c in pal] + [0xFF000000] * (256 - len(pal)))
+        img = img.convertToFormat(QImage.Format.Format_ARGB32)
+        img.setAlphaChannel(QImage(cov, r.w, r.h, r.w, QImage.Format.Format_Grayscale8))
+        return img
     # Format_ARGB32 = 32-Bit-Werte 0xAARRGGBB in Maschinen-Bytereihenfolge, wie array('I')
     buf = array('I', (0 if c is None else 0xFF000000 | c for c in r.colors))
     return QImage(buf.tobytes(), r.w, r.h, r.w * 4, QImage.Format.Format_ARGB32).copy()
@@ -104,33 +114,78 @@ def stretch_last(t: QTableWidget) -> None:
 class BitmapView(QWidget):
     """Ein Bild in Pixelgröße × Zoom; zeigt beim Überfahren den Pixelwert in der Statuszeile."""
 
-    def __init__(self, rendered: render.Rendered, zoom: int, viewer: Viewer, context: str,
-                 with_background: bool = True, zoom_y: int | None = None):
+    def __init__(self, rendered: render.Rendered | None, zoom: int, viewer: Viewer, context: str,
+                 with_background: bool = True, zoom_y: int | None = None,
+                 size: tuple[int, int] | None = None, factory=None, on_click=None):
+        """Entweder `rendered` oder `size` + `factory` (zeichnet erst beim ersten Anzeigen)."""
         super().__init__()
         self.r = rendered
+        self.factory = factory
+        self.on_click = on_click
         self.zoom = zoom
         self.zoom_y = zoom_y or zoom
         self.viewer = viewer
         self.context = context
         self.with_background = with_background
-        self.image = to_qimage(rendered)
-        self.setFixedSize(rendered.w * self.zoom, rendered.h * self.zoom_y)
+        self.image = to_qimage(rendered) if rendered is not None else None
+        w, h = (rendered.w, rendered.h) if rendered is not None else size
+        self.setFixedSize(w * self.zoom, h * self.zoom_y)
         self.setMouseTracking(True)
+        if on_click is not None:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def ensure(self) -> bool:
+        if self.r is None and self.factory is not None:
+            self.r = self.factory()
+            self.image = to_qimage(self.r)
+        return self.r is not None
 
     def paintEvent(self, event):
         p = QPainter(self)
         if self.with_background:
             self.viewer.paint_background(p, self.rect())
-        p.drawImage(self.rect(), self.image)      # ohne Glättung: harte Pixelkanten
+        if self.ensure():
+            p.drawImage(self.rect(), self.image)  # ohne Glättung: harte Pixelkanten
 
-    def mouseMoveEvent(self, event):
+    def _pixel(self, event) -> tuple[int, int] | None:
+        if self.r is None:
+            return None
         x = int(event.position().x()) // self.zoom
         y = int(event.position().y()) // self.zoom_y
-        if 0 <= x < self.r.w and 0 <= y < self.r.h:
-            self.viewer.show_status(f'{self.context} · x {x}, y {y} · {self.r.describe(x, y)}')
+        return (x, y) if 0 <= x < self.r.w and 0 <= y < self.r.h else None
+
+    def mouseMoveEvent(self, event):
+        pos = self._pixel(event)
+        if pos is not None:
+            self.viewer.show_status(f'{self.context} · x {pos[0]}, y {pos[1]} · {self.r.describe(*pos)}')
+
+    def mousePressEvent(self, event):
+        pos = self._pixel(event)
+        if pos is not None and self.on_click is not None and self.r.hit is not None:
+            key = self.r.hit(*pos)
+            if key is not None:
+                self.on_click(key)
 
     def leaveEvent(self, event):
         self.viewer.show_status('')
+
+
+class OutlineView(QTreeWidget):
+    """
+    Gliederung, deren letzte Spalte nie schmaler als ihr Inhalt wird (dann erscheint
+    der waagerechte Schiebebalken) und bei Platz trotzdem bis zum Rand reicht.
+    """
+
+    last_content = 0                  # Breite, die der Inhalt der letzten Spalte braucht
+
+    def fit_last(self):
+        last = self.columnCount() - 1
+        room = self.viewport().width() - sum(self.columnWidth(c) for c in range(last))
+        self.setColumnWidth(last, max(self.last_content, room))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_last()
 
 
 class Cell(QWidget):
@@ -195,6 +250,7 @@ class Viewer(QMainWindow):
         self.draw_char = s.value('drawChar', True, type=bool)
 
         self.resource: rsc.Resource | None = None
+        self._dialog_cache: dict[tuple, objdraw.Screen] = {}
         self.rsc_path: Path | None = None
         self.def_path: Path | None = None
         self.names: rsc.DefNames | None = None
@@ -290,7 +346,7 @@ class Viewer(QMainWindow):
         self.split_box.toggled.connect(self.set_split)
         tb.addWidget(self.split_box)
 
-        # Werkzeugleiste 2: Darstellung von Alerts (und später Dialogen)
+        # Werkzeugleiste 2: Darstellung von Dialogen und Alerts
         self.addToolBarBreak()
         tb2 = QToolBar('Darstellung')
         tb2.setMovable(False)
@@ -300,7 +356,7 @@ class Viewer(QMainWindow):
         for key, mode in objdraw.SCREEN_MODES.items():
             self.screen_box.addItem(mode.name, key)
         self.screen_box.setCurrentIndex(list(objdraw.SCREEN_MODES).index(self.screen_key))
-        self.screen_box.setToolTip('Auflösung, in der Alerts gezeichnet werden: Farbanzahl und Systemschrift')
+        self.screen_box.setToolTip('Auflösung, in der Dialoge und Alerts gezeichnet werden: Farbanzahl, Systemschrift, Bildschirmbreite')
         self.screen_box.currentIndexChanged.connect(self.set_screen)
         tb2.addWidget(self.screen_box)
         tb2.addSeparator()
@@ -318,14 +374,18 @@ class Viewer(QMainWindow):
         self.info.linkActivated.connect(self.show_warnings)
 
         self.table = make_table(['Objekt'])
+        self.dialogs_table = make_table(['Baum', 'Darstellung'])
         self.strings_table = make_table(['Nr.', 'Inhalt', 'Alertbox'])
         self.strings_table.setWordWrap(True)
 
-        self.tree_view = QTreeWidget()
+        self.tree_view = OutlineView()
         self.tree_view.setColumnCount(len(TREE_COLUMNS))
         self.tree_view.setHeaderLabels(TREE_COLUMNS)
         self.tree_view.setAlternatingRowColors(True)
         self.tree_view.setUniformRowHeights(True)
+        # letzte Spalte nicht auf die Fensterbreite stauchen, sonst fehlt der waagerechte Schiebebalken
+        self.tree_view.header().setStretchLastSection(False)
+        self.tree_view.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         trees_page = QWidget()
         tl = QVBoxLayout(trees_page)
         tl.setContentsMargins(0, 4, 0, 0)
@@ -346,6 +406,7 @@ class Viewer(QMainWindow):
         self.tabs.setDocumentMode(True)
         self.tabs.addTab(self.table, 'Bilder')
         self.tabs.addTab(trees_page, 'Bäume')
+        self.tabs.addTab(self.dialogs_table, 'Dialoge')
         self.tabs.addTab(self.strings_table, 'Strings')
         self.tabs.currentChanged.connect(self.tab_changed)
 
@@ -420,6 +481,7 @@ class Viewer(QMainWindow):
                 return
             self.resource, self.rsc_path = res, Path(rsc_path)
             self.names = self.def_path = self.def_warning = None
+            self._dialog_cache.clear()
             if def_path is None:
                 def_path = rsc.find_def(rsc_path)
             self.settings.setValue('lastDir', str(Path(rsc_path).parent))
@@ -445,6 +507,7 @@ class Viewer(QMainWindow):
             return
 
         fill = {'images': (self.table, self._fill_images), 'trees': (self.tree_view, self._fill_trees),
+                'dialogs': (self.dialogs_table, self._fill_dialogs),
                 'strings': (self.strings_table, self._fill_strings)}
         self.setUpdatesEnabled(False)
         try:
@@ -459,6 +522,7 @@ class Viewer(QMainWindow):
         n_images = sum(len(g.items) for g in res.groups)
         self.tabs.setTabText(TABS.index('images'), f'Bilder ({n_images})')
         self.tabs.setTabText(TABS.index('trees'), f'Bäume ({len(res.trees)})')
+        self.tabs.setTabText(TABS.index('dialogs'), f'Dialoge ({len(res.trees)})')
         self.tabs.setTabText(TABS.index('strings'), f'Strings ({len(res.strings)})')
         self.setWindowTitle(f'{self.rsc_path.name} – {APP_NAME}')
         self.info.setText(self._summary(res))
@@ -649,11 +713,13 @@ class Viewer(QMainWindow):
                 add_objects(top, obj, None)
 
         tv.expandAll()
-        for c in range(len(TREE_COLUMNS) - 1):       # messen, solange alles sichtbar ist
+        for c in range(len(TREE_COLUMNS)):           # messen, solange alles sichtbar ist
             tv.resizeColumnToContents(c)
-        cap = 40 * tv.fontMetrics().horizontalAdvance('n')
+        cap = 60 * tv.fontMetrics().horizontalAdvance('n')
         if tv.columnWidth(2) > cap:
             tv.setColumnWidth(2, cap)
+        tv.last_content = tv.columnWidth(len(TREE_COLUMNS) - 1)
+        tv.fit_last()                                  # bei Platz trotzdem bis zum Rand
         if had_items and collapsed:
             stack = [tv.topLevelItem(i) for i in range(tv.topLevelItemCount())]
             while stack:
@@ -661,6 +727,67 @@ class Viewer(QMainWindow):
                 if it.data(0, Qt.ItemDataRole.UserRole) in collapsed:
                     it.setExpanded(False)
                 stack.extend(it.child(i) for i in range(it.childCount()))
+
+    def _fill_dialogs(self, res: rsc.Resource):
+        t = self.dialogs_table
+        t.setRowCount(0)                       # entfernt auch alte Zellen-Widgets
+        t.setRowCount(len(res.trees))
+        mode = self.screen_mode
+        zoom = self.zooms['dialogs']
+        for row, tree in enumerate(res.trees):
+            lines = [f'Baum {tree.index}']
+            name = self.names.trees.get(tree.index) if self.names else None
+            if name:
+                lines[0] += f' · {name}'
+            kind = self._tree_kind(tree)
+            if kind:
+                lines.append(kind)
+            lines.append(plural(len(tree.objects), 'Objekt', 'Objekte'))
+            lay = dialogs.layout(tree, mode, self.names) if tree.error is None else None
+            if lay is None:
+                lines.append(f'Fehler: {tree.error}' if tree.error else 'leer')
+            else:
+                lines.append(f'{lay.w}×{lay.h} Pixel')
+                key = (tree.index, self.screen_key, self.threed)
+                view = BitmapView(None, zoom, self, f'Baum {tree.index}', zoom_y=zoom * mode.aspect,
+                                  size=(lay.w, lay.h), factory=lambda lay=lay, key=key: self._draw_tree(lay, key),
+                                  on_click=self.locate_object)
+                box = QWidget()
+                lay_w = QVBoxLayout(box)
+                lay_w.setContentsMargins(8, 6, 8, 6)
+                lay_w.addWidget(view, alignment=TOP_LEFT)
+                lay_w.addStretch(1)
+                t.setCellWidget(row, 1, box)
+            info = QTableWidgetItem('\n'.join(lines))
+            info.setTextAlignment(TOP_LEFT)
+            t.setItem(row, 0, info)
+        t.resizeColumnToContents(0)
+        t.resizeColumnToContents(1)
+        t.resizeRowsToContents()
+        stretch_last(t)
+
+    def _draw_tree(self, lay: dialogs.Layout, key: tuple) -> render.Rendered:
+        scr = self._dialog_cache.get(key)
+        if scr is None:
+            scr = self._dialog_cache[key] = dialogs.draw(lay, self.screen_mode, self.threed)
+        return scr.rendered(self.pal)
+
+    def locate_object(self, index: int):
+        """Objekt in der Gliederung (Reiter „Bäume“) zeigen."""
+        tv = self.tree_view
+        stack = [tv.topLevelItem(i) for i in range(tv.topLevelItemCount())]
+        while stack:
+            it = stack.pop()
+            if it.data(0, Qt.ItemDataRole.UserRole) == ('obj', index):
+                parent = it.parent()
+                while parent is not None:
+                    parent.setExpanded(True)
+                    parent = parent.parent()
+                self.tabs.setCurrentIndex(TABS.index('trees'))
+                tv.setCurrentItem(it)
+                tv.scrollToItem(it, QAbstractItemView.ScrollHint.PositionAtCenter)
+                return
+            stack.extend(it.child(i) for i in range(it.childCount()))
 
     def _tree_kind(self, tree: rsc.Tree) -> str:
         if self.names and tree.index in self.names.tree_types:
@@ -764,17 +891,18 @@ class Viewer(QMainWindow):
         self.background = self.bg_box.itemData(index)
         self.settings.setValue('background', self.background)
         self.table.viewport().update()
+        self.dialogs_table.viewport().update()
         self.strings_table.viewport().update()
 
     def set_screen(self, index: int):
         self.screen_key = self.screen_box.itemData(index)
         self.settings.setValue('screen', self.screen_key)
-        self.rebuild('strings', 'trees')
+        self.rebuild('strings', 'trees', 'dialogs')
 
     def set_threed(self, on: bool):
         self.threed = on
         self.settings.setValue('threed', on)
-        self.rebuild('strings')
+        self.rebuild('strings', 'dialogs')
 
     def set_selected(self, on: bool):
         self.selected = on
