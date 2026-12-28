@@ -6,8 +6,9 @@ Zeigt den Inhalt einer GEM-Resource-Datei:
   - Bilder:  senkrecht nach Bäumen gruppiert in Objektreihenfolge,
              waagerecht nach Anzahl der Bitebenen
   - Bäume:   alle Objektbäume als Gliederung mit Typ, Inhalt, Lage, Flags, Status
-  - Dialoge: alle Objektbäume gezeichnet wie vom AES; Menüs als Leiste mit
-             den Menükästen nebeneinander
+  - Dialoge: alle Objektbäume gezeichnet wie vom AES, waagerecht in den
+             Farbtiefen 1, 2, 4 und 8 Ebenen; Menüs als Leiste mit den
+             Menükästen nebeneinander
   - Strings: alle freien Strings; Alerts zusätzlich als Alertbox
 
 Aufruf:  python3 viewer.py [DATEI.RSC] [DATEI.DEF]
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import sys
 from array import array
+from dataclasses import replace
 from pathlib import Path
 
 from PyQt6.QtCore import QSettings, Qt
@@ -52,6 +54,7 @@ BACKGROUNDS = {
 
 TABS = ('images', 'trees', 'dialogs', 'strings')    # Reihenfolge der Reiter
 DEFAULT_ZOOM = {'images': 3, 'dialogs': 1, 'strings': 1}   # Reiter mit Grafik
+DIALOG_PLANES = (1, 2, 4, 8)                    # Farbtiefen im Reiter Dialoge (2 bis 256 Farben)
 TREE_KINDS = {0: 'unbekannt', 1: 'Panel', 2: 'Menü', 3: 'Dialog', 5: 'freier Baum'}
 TREE_COLUMNS = ['Objekt', 'Typ', 'Inhalt', 'Position', 'Größe', 'Flags', 'Status', 'ob_spec']
 SPLIT_PER_ROW = 5          # Teilbilder pro Zeile in der zerlegten Ansicht
@@ -360,7 +363,9 @@ class Viewer(QMainWindow):
         for key, mode in objdraw.SCREEN_MODES.items():
             self.screen_box.addItem(mode.name, key)
         self.screen_box.setCurrentIndex(list(objdraw.SCREEN_MODES).index(self.screen_key))
-        self.screen_box.setToolTip('Auflösung, in der Dialoge und Alerts gezeichnet werden: Farbanzahl, Systemschrift, Bildschirmbreite')
+        self.screen_box.setToolTip('Auflösung für Alerts: Farbanzahl, Systemschrift, Bildschirmbreite.\n'
+                                   'Dialoge stehen in allen Farbtiefen nebeneinander; für sie zählen von\n'
+                                   'hier Systemschrift, Bildschirmbreite und Pixelform.')
         self.screen_box.currentIndexChanged.connect(self.set_screen)
         tb2.addWidget(self.screen_box)
         tb2.addSeparator()
@@ -816,6 +821,11 @@ class Viewer(QMainWindow):
     def _fill_dialogs(self, res: rsc.Resource):
         t = self.dialogs_table
         t.setRowCount(0)                       # entfernt auch alte Zellen-Widgets
+        t.setColumnCount(2)
+        t.setHorizontalHeaderLabels(['Baum', 'Darstellung in ' + ', '.join(map(str, DIALOG_PLANES[:-1]))
+                                     + f' und {DIALOG_PLANES[-1]} Ebenen'])
+        small = QFont(t.font())
+        small.setPointSizeF(small.pointSizeF() * 0.9)
         t.setRowCount(len(res.trees))
         mode = self.screen_mode
         zoom = self.zooms['dialogs']
@@ -835,28 +845,40 @@ class Viewer(QMainWindow):
                 if lay.menu:
                     lines.append(f'Leiste und {plural(lay.menu, "Menükasten", "Menükästen")}')
                 lines.append(f'{lay.w}×{lay.h} Pixel')
-                key = (tree.index, self.screen_key, self.threed)
-                view = BitmapView(None, zoom, self, f'Baum {tree.index}', zoom_y=zoom * mode.aspect,
-                                  size=(lay.w, lay.h), factory=lambda lay=lay, key=key: self._draw_tree(lay, key),
-                                  on_click=self.locate_object)
+                # die Lage hängt nur von Schrift und Breite ab; gezeichnet wird je Farbtiefe,
+                # nebeneinander in einer Zelle, damit jede Zeile nur so breit wie ihr Baum ist
                 box = QWidget()
-                lay_w = QVBoxLayout(box)
-                lay_w.setContentsMargins(8, 6, 8, 6)
-                lay_w.addWidget(view, alignment=TOP_LEFT)
-                lay_w.addStretch(1)
+                row_lay = QHBoxLayout(box)
+                row_lay.setContentsMargins(8, 4, 8, 6)
+                row_lay.setSpacing(16)
+                for planes in DIALOG_PLANES:
+                    dmode = replace(mode, key=f'{mode.key}/{planes}', planes=planes)
+                    key = (tree.index, self.screen_key, self.threed, planes)
+                    view = BitmapView(None, zoom, self, f'Baum {tree.index} · {plural(planes, "Ebene", "Ebenen")}',
+                                      zoom_y=zoom * mode.aspect, size=(lay.w, lay.h),
+                                      factory=lambda lay=lay, key=key, dmode=dmode: self._draw_tree(lay, key, dmode),
+                                      on_click=self.locate_object, bg_planes=planes)
+                    caption = QLabel(plane_label(planes).replace('\n', ' · '))
+                    caption.setFont(small)
+                    column = QVBoxLayout()
+                    column.setSpacing(2)
+                    column.addWidget(caption)
+                    column.addWidget(view, alignment=TOP_LEFT)
+                    column.addStretch(1)
+                    row_lay.addLayout(column)
+                row_lay.addStretch(1)
                 t.setCellWidget(row, 1, box)
             info = QTableWidgetItem('\n'.join(lines))
             info.setTextAlignment(TOP_LEFT)
             t.setItem(row, 0, info)
-        t.resizeColumnToContents(0)
-        t.resizeColumnToContents(1)
+        t.resizeColumnsToContents()
         t.resizeRowsToContents()
         stretch_last(t)
 
-    def _draw_tree(self, lay: dialogs.Layout, key: tuple) -> render.Rendered:
+    def _draw_tree(self, lay: dialogs.Layout, key: tuple, mode: objdraw.ScreenMode) -> render.Rendered:
         scr = self._dialog_cache.get(key)
         if scr is None:
-            scr = self._dialog_cache[key] = dialogs.draw(lay, self.screen_mode, self.threed)
+            scr = self._dialog_cache[key] = dialogs.draw(lay, mode, self.threed)
         return scr.rendered(self.pal)
 
     def locate_object(self, index: int):
