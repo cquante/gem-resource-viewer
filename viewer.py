@@ -14,6 +14,7 @@ Zeigt den Inhalt einer GEM-Resource-Datei:
   - Datei:   Kopffelder mit Bedeutung und Belegungsplan aller Bytes
 
 Aufruf:  python3 viewer.py [DATEI.RSC] [NAMENSDATEI]
+Einrichten im Startmenü mit .rsc-Zuordnung (KDE u. a.):  ./install.sh   (--uninstall entfernt es)
 
 Jedes Bild lässt sich über die rechte Maustaste als PNG speichern oder kopieren;
 „Alle exportieren…“ speichert alle Bilder des gewählten Reiters auf einmal.
