@@ -1,0 +1,541 @@
+"""
+Parser für GEM-Resource-Dateien (*.RSC)
+
+- Atari-Format (Big-Endian) und PC-GEM-Format (Little-Endian), automatisch erkannt
+- Bilder aus G_IMAGE (BITBLK), G_ICON (ICONBLK) und G_CICON (CICONBLK)
+- Farb-Icon-Erweiterung (rsh_vrsn & 4), Aufbau wie in EmuTOS aes/gemrslib.c
+- freie Bilder (rsh_frimg) und nicht referenzierte Bildblöcke
+- Namen aus der zugehörigen *.DEF-Datei (optional)
+
+Alle Bitmaps liegen im Standardformat vor: Ebene für Ebene, Zeile für Zeile,
+höchstwertiges Bit = linkes Pixel.
+"""
+
+from __future__ import annotations
+
+import struct
+from dataclasses import dataclass, field
+from functools import cached_property
+from pathlib import Path
+
+G_IMAGE, G_ICON, G_CICON = 23, 31, 33
+INDIRECT = 0x0100
+
+OBJ_TYPES = {
+    20: 'G_BOX', 21: 'G_TEXT', 22: 'G_BOXTEXT', 23: 'G_IMAGE', 24: 'G_USERDEF',
+    25: 'G_IBOX', 26: 'G_BUTTON', 27: 'G_BOXCHAR', 28: 'G_STRING', 29: 'G_FTEXT',
+    30: 'G_FBOXTEXT', 31: 'G_ICON', 32: 'G_TITLE', 33: 'G_CICON',
+}
+IMAGE_TYPES = (G_IMAGE, G_ICON, G_CICON)
+
+HEADER_FIELDS = (
+    'vrsn', 'object', 'tedinfo', 'iconblk', 'bitblk', 'frstr', 'string', 'imdata', 'frimg',
+    'trindex', 'nobs', 'ntree', 'nted', 'nib', 'nbb', 'nstring', 'nimages', 'rssize',
+)
+
+SIZEOF_OBJECT, SIZEOF_TEDINFO, SIZEOF_ICONBLK, SIZEOF_BITBLK, SIZEOF_CICON = 24, 28, 34, 14, 22
+
+# Atari-ST-Zeichensatz 0x80..0xA8 (entspricht weitgehend CP437, aber 0x9E = ß)
+ATARI_HIGH = 'ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥ßƒáíóúñÑªº¿'
+
+
+class RscError(Exception):
+    """Fehler beim Lesen einer Resource-Datei."""
+
+
+def hexoff(n: int) -> str:
+    return f'0x{n:04X}'
+
+
+def atari_chr(c: int) -> str:
+    """Zeichen des Atari-ST-Zeichensatzes."""
+    if c < 0x80:
+        return chr(c)
+    return ATARI_HIGH[c - 0x80] if c - 0x80 < len(ATARI_HIGH) else '·'
+
+
+# --------------------------------------------------------------------------- Datentypen
+
+@dataclass(eq=False)
+class Bitmap:
+    w: int
+    h: int
+    stride: int          # Byte pro Zeile
+    planes: int
+    bits: bytes
+
+    @cached_property
+    def values(self) -> list[int]:
+        """Pixelwerte (Ebenen zusammengesetzt), zeilenweise, Länge w*h."""
+        w, h, s = self.w, self.h, self.stride
+        out = [0] * (w * h)
+        top = s * 8 - 1
+        plane_bytes = s * h
+        for p in range(self.planes):
+            bit = 1 << p
+            base = p * plane_bytes
+            for y in range(h):
+                row = int.from_bytes(self.bits[base + y * s:base + (y + 1) * s], 'big')
+                if not row:
+                    continue
+                o = y * w
+                for x in range(w):
+                    if (row >> (top - x)) & 1:
+                        out[o + x] |= bit
+        return out
+
+    def plane(self, p: int) -> Bitmap:
+        """Eine einzelne Ebene als 1-Ebenen-Bitmap."""
+        n = self.stride * self.h
+        return Bitmap(self.w, self.h, self.stride, 1, self.bits[p * n:(p + 1) * n])
+
+
+@dataclass(eq=False)
+class Variant:
+    """Eine Darstellung eines Bildes mit einer bestimmten Anzahl Ebenen."""
+    planes: int
+    data: Bitmap
+    mask: Bitmap | None = None
+    sel_data: Bitmap | None = None
+    sel_mask: Bitmap | None = None
+    mono: bool = False   # Mono-Ersatzicon eines Farb-Icons
+
+
+@dataclass(eq=False)
+class Item:
+    label: str
+    obj_type: str
+    kind: str = 'error'          # 'image' | 'icon' | 'cicon' | 'error'
+    tree: int | None = None
+    obj: int | None = None       # Objektnummer innerhalb des Baums
+    offset: int | None = None    # Dateioffset des Bildblocks
+    cicon_index: int | None = None
+    w: int = 0
+    h: int = 0
+    text: str = ''
+    char: int = 0
+    fg: int = 1                  # VDI-Farben aus ib_char
+    bg: int = 0
+    xchar: int = 0
+    ychar: int = 0
+    color: int = 1               # bi_color eines BITBLK
+    variants: dict[int, Variant] = field(default_factory=dict)
+    error: str | None = None
+
+
+@dataclass(eq=False)
+class Group:
+    kind: str                    # 'tree' | 'orphans' | 'free' | 'unref'
+    title: str
+    items: list[Item] = field(default_factory=list)
+    index: int | None = None     # Baumnummer
+    object_count: int = 0
+    error: str | None = None
+
+
+@dataclass(eq=False)
+class Resource:
+    endian: str
+    header: dict[str, int]
+    extended: bool
+    file_size: int
+    object_count: int
+    cicon_count: int
+    groups: list[Group]
+    planes: list[int]
+    warnings: list[str]
+
+
+@dataclass(eq=False)
+class DefNames:
+    trees: dict[int, str]
+    objects: dict[tuple[int, int], str]
+
+
+# --------------------------------------------------------------------------- Lesen
+
+class Reader:
+    def __init__(self, data: bytes, little: bool):
+        self.data = data
+        self.len = len(data)
+        self.little = little
+        e = '<' if little else '>'
+        self._w, self._sw, self._l = struct.Struct(e + 'H'), struct.Struct(e + 'h'), struct.Struct(e + 'I')
+
+    def check(self, o: int, n: int) -> None:
+        if o < 0 or o + n > self.len:
+            raise RscError(f'Zugriff außerhalb der Datei (Offset {hexoff(o)}, {n} Byte)')
+
+    def b(self, o: int) -> int:
+        self.check(o, 1)
+        return self.data[o]
+
+    def w(self, o: int) -> int:
+        self.check(o, 2)
+        return self._w.unpack_from(self.data, o)[0]
+
+    def sw(self, o: int) -> int:
+        self.check(o, 2)
+        return self._sw.unpack_from(self.data, o)[0]
+
+    def l(self, o: int) -> int:
+        self.check(o, 4)
+        return self._l.unpack_from(self.data, o)[0]
+
+    def str(self, o: int, limit: int = 128) -> str:
+        """Nullterminierte Zeichenkette im Atari-Zeichensatz."""
+        if not o or o >= self.len:
+            return ''
+        raw = self.data[o:o + limit].split(b'\0', 1)[0]
+        return ''.join(map(atari_chr, raw))
+
+    def bitmap(self, o: int, w: int, h: int, stride: int, planes: int) -> Bitmap:
+        """Bitmap lesen; bei PC-GEM (Little-Endian) sind die Bildwörter byteweise vertauscht."""
+        n = stride * h * planes
+        self.check(o, n)
+        bits = self.data[o:o + n]
+        if self.little and stride % 2 == 0:
+            swapped = bytearray(n)
+            swapped[0::2] = bits[1::2]
+            swapped[1::2] = bits[0::2]
+            bits = bytes(swapped)
+        return Bitmap(w, h, stride, planes, bits)
+
+
+def _read_header(r: Reader) -> dict[str, int]:
+    return {name: r.w(i * 2) for i, name in enumerate(HEADER_FIELDS)}
+
+
+def _header_problems(h: dict[str, int], size: int) -> list[str]:
+    p = []
+    if h['vrsn'] & ~0x0007:
+        p.append(f"unbekannte Version {hexoff(h['vrsn'])}")
+    if h['rssize'] > size:
+        p.append(f"rsh_rssize ({h['rssize']}) größer als die Datei ({size})")
+    for off, cnt, sz in (('object', 'nobs', SIZEOF_OBJECT), ('tedinfo', 'nted', SIZEOF_TEDINFO),
+                         ('iconblk', 'nib', SIZEOF_ICONBLK), ('bitblk', 'nbb', SIZEOF_BITBLK),
+                         ('trindex', 'ntree', 4), ('frstr', 'nstring', 4), ('frimg', 'nimages', 4)):
+        if h[off] > size or h[off] + h[cnt] * sz > size:
+            p.append(f'rsh_{off} + rsh_{cnt} liegt außerhalb der Datei')
+    if not (h['ntree'] or h['nimages'] or h['nib'] or h['nbb']):
+        p.append('weder Bäume noch Bilder enthalten')
+    return p
+
+
+@dataclass
+class _Object:
+    index: int
+    next: int
+    head: int
+    tail: int
+    type: int
+    ext_type: int
+    flags: int
+    state: int
+    spec: int
+
+
+def _read_object(r: Reader, base: int, i: int) -> _Object:
+    o = base + i * SIZEOF_OBJECT
+    t = r.w(o + 6)
+    return _Object(i, r.sw(o), r.sw(o + 2), r.sw(o + 4), t & 0xff, t >> 8,
+                   r.w(o + 8), r.w(o + 10), r.l(o + 12))
+
+
+def _iconblk_fields(r: Reader, o: int) -> dict[str, int]:
+    ch = r.w(o + 12)
+    return dict(pmask=r.l(o), pdata=r.l(o + 4), ptext=r.l(o + 8),
+                char=ch & 0xff, fg=(ch >> 12) & 15, bg=(ch >> 8) & 15,
+                xchar=r.sw(o + 14), ychar=r.sw(o + 16),
+                wicon=r.w(o + 22), hicon=r.w(o + 24))
+
+
+def _icon_stride(ib: dict[str, int], warnings: list[str], what: str) -> int:
+    w, h = ib['wicon'], ib['hicon']
+    if not (0 < w <= 1024 and 0 < h <= 1024):
+        raise RscError(f'unplausible Icongröße {w}×{h}')
+    if w % 16:
+        warnings.append(f'{what}: Breite {w} ist kein Vielfaches von 16')
+    return (w + 15) // 16 * 2
+
+
+def _icon_attrs(ib: dict[str, int]) -> dict:
+    return dict(w=ib['wicon'], h=ib['hicon'], char=ib['char'], fg=ib['fg'], bg=ib['bg'],
+                xchar=ib['xchar'], ychar=ib['ychar'])
+
+
+def _parse_bitblk(r: Reader, o: int) -> dict:
+    pdata, wb, hl = r.l(o), r.w(o + 4), r.w(o + 6)
+    if not (0 < wb <= 256 and 0 < hl <= 2048):
+        raise RscError(f'unplausible Bildgröße {wb} Byte × {hl} Zeilen')
+    return dict(kind='image', offset=o, w=wb * 8, h=hl, color=r.w(o + 12) & 15,
+                variants={1: Variant(1, r.bitmap(pdata, wb * 8, hl, wb, 1))})
+
+
+def _parse_iconblk(r: Reader, o: int, warnings: list[str], what: str) -> dict:
+    ib = _iconblk_fields(r, o)
+    stride = _icon_stride(ib, warnings, what)
+    w, h = ib['wicon'], ib['hicon']
+    return dict(kind='icon', offset=o, text=r.str(ib['ptext'], 64), **_icon_attrs(ib),
+                variants={1: Variant(1, r.bitmap(ib['pdata'], w, h, stride, 1),
+                                     r.bitmap(ib['pmask'], w, h, stride, 1))})
+
+
+def _parse_cicons(r: Reader, h: dict[str, int], warnings: list[str]) -> list[dict]:
+    """
+    Farb-Icons. Hinter rsh_rssize steht ein Langwort-Feld:
+      [0] Dateigröße, [1] Offset der CICONBLK-Tabelle, [2..] weitere, 0 = Ende.
+    Die Tabelle enthält einen Platzhalter pro Icon und endet mit -1L; direkt
+    danach folgen die CICONBLKs:
+      ICONBLK (34) · Anzahl CICONs (4) · Mono-Daten · Mono-Maske · Text (12)
+      je CICON: Kopf (22) · Daten (n Ebenen) · Maske · [Sel-Daten · Sel-Maske]
+    """
+    ext = h['rssize']
+    if ext + 8 > r.len:
+        warnings.append('Erweitertes Format angekündigt, aber keine Erweiterungstabelle vorhanden')
+        return []
+    table = r.l(ext + 4)
+    if table in (0, 0xFFFFFFFF):
+        return []
+
+    n = 0
+    while r.l(table + 4 * n) != 0xFFFFFFFF:
+        n += 1
+        if n > 4096:
+            raise RscError('CICONBLK-Tabelle ohne Endekennung (-1L)')
+
+    icons = []
+    p = table + 4 * (n + 1)
+    for i in range(n):
+        what = f'Farb-Icon {i}'
+        start = p
+        ib = _iconblk_fields(r, p)
+        nres = r.l(p + SIZEOF_ICONBLK)
+        if nres > 32:
+            raise RscError(f'{what}: unplausible Anzahl Farbstufen ({nres})')
+        stride = _icon_stride(ib, warnings, what)
+        w, hh = ib['wicon'], ib['hicon']
+        pb = stride * hh                                     # Byte pro Ebene
+        p += SIZEOF_ICONBLK + 4
+
+        variants = {1: Variant(1, r.bitmap(p, w, hh, stride, 1),
+                               r.bitmap(p + pb, w, hh, stride, 1), mono=True)}
+        p += 2 * pb
+        text = r.str(p, 12)
+        p += 12
+
+        for _ in range(nres):
+            planes = r.w(p)
+            has_sel = r.l(p + 10) != 0
+            if not 1 <= planes <= 32:
+                raise RscError(f'{what}: unplausible Ebenenzahl {planes}')
+            p += SIZEOF_CICON
+            v = Variant(planes, r.bitmap(p, w, hh, stride, planes),
+                        r.bitmap(p + planes * pb, w, hh, stride, 1))
+            p += (planes + 1) * pb
+            if has_sel:
+                v.sel_data = r.bitmap(p, w, hh, stride, planes)
+                v.sel_mask = r.bitmap(p + planes * pb, w, hh, stride, 1)
+                p += (planes + 1) * pb
+            # Ein echtes 1-Ebenen-CICON ersetzt das Mono-Ersatzicon, denn das würde das AES nehmen.
+            old = variants.get(planes)
+            if old is not None and not old.mono:
+                warnings.append(f'{what}: Farbstufe mit {planes} Ebenen doppelt vorhanden, '
+                                f'nur die erste wird gezeigt')
+            else:
+                variants[planes] = v
+
+        icons.append(dict(kind='cicon', offset=start, cicon_index=i, text=text,
+                          variants=variants, **_icon_attrs(ib)))
+    return icons
+
+
+def _tree_members(objects: list[_Object], root: int) -> list[int]:
+    """
+    Objekte eines Baums (Durchlauf über head/next), in Indexreihenfolge.
+    ob_head/ob_next zählen relativ zur Baumwurzel; der letzte Nachfolger zeigt
+    mit ob_next zurück auf das Elternobjekt.
+    """
+    n = len(objects)
+    seen: set[int] = set()                      # relative Indizes
+    stack = [0]
+    while stack:
+        rel = stack.pop()
+        if rel < 0 or root + rel >= n or rel in seen:
+            continue
+        seen.add(rel)
+        c, guard = objects[root + rel].head, 0
+        while c >= 0 and c != rel and root + c < n and guard < n:
+            stack.append(c)
+            c = objects[root + c].next
+            guard += 1
+    return sorted(root + rel for rel in seen)
+
+
+# --------------------------------------------------------------------------- Hauptfunktionen
+
+def parse(data: bytes) -> Resource:
+    size = len(data)
+    if size < 36:
+        raise RscError('Datei zu kurz für einen RSC-Header (36 Byte)')
+
+    candidates = []
+    for little in (False, True):
+        r = Reader(data, little)
+        h = _read_header(r)
+        candidates.append((r, h, _header_problems(h, size)))
+    try:
+        r, h, _ = next(c for c in candidates if not c[2])
+    except StopIteration:
+        raise RscError('Kein gültiger RSC-Header: ' + '; '.join(candidates[0][2])) from None
+
+    warnings: list[str] = []
+    extended = bool(h['vrsn'] & 4)
+    objects = [_read_object(r, h['object'], i) for i in range(h['nobs'])]
+
+    cicons: list[dict] = []
+    if extended:
+        try:
+            cicons = _parse_cicons(r, h, warnings)
+        except RscError as e:
+            warnings.append(f'Farb-Icons konnten nicht gelesen werden: {e}')
+
+    used_bitblk: set[int] = set()
+    used_iconblk: set[int] = set()
+    used_cicon: set[int] = set()
+
+    def image_for_object(obj: _Object) -> dict:
+        spec = r.l(obj.spec) if obj.flags & INDIRECT else obj.spec
+        if obj.type == G_IMAGE:
+            used_bitblk.add(spec)
+            return _parse_bitblk(r, spec)
+        if obj.type == G_ICON:
+            used_iconblk.add(spec)
+            return _parse_iconblk(r, spec, warnings, f'Objekt {obj.index}')
+        # G_CICON: ob_spec ist der Index in die CICONBLK-Tabelle
+        if spec >= len(cicons):
+            raise RscError(f'verweist auf Farb-Icon {spec}, vorhanden sind {len(cicons)}')
+        used_cicon.add(spec)
+        return cicons[spec]
+
+    def make_item(item: Item, fn) -> Item:
+        try:
+            for k, v in fn().items():
+                setattr(item, k, v)
+        except RscError as e:
+            warnings.append(f'{item.label}: {e}')
+            item.kind, item.error, item.variants = 'error', str(e), {}
+        return item
+
+    groups: list[Group] = []
+    in_tree: set[int] = set()
+
+    # Bäume in der Reihenfolge von rsh_trindex
+    for t in range(h['ntree']):
+        group = Group('tree', f'Baum {t}', index=t)
+        groups.append(group)
+        root_off = r.l(h['trindex'] + 4 * t)
+        rel = root_off - h['object']
+        if rel < 0 or rel % SIZEOF_OBJECT or rel // SIZEOF_OBJECT >= h['nobs']:
+            group.error = f'Wurzelobjekt bei {hexoff(root_off)} ist kein gültiges Objekt'
+            warnings.append(f'Baum {t}: {group.error}')
+            continue
+        root = rel // SIZEOF_OBJECT
+        members = _tree_members(objects, root)
+        group.object_count = len(members)
+        for idx in members:
+            in_tree.add(idx)
+            obj = objects[idx]
+            if obj.type in IMAGE_TYPES:
+                group.items.append(make_item(
+                    Item(f'Obj {idx - root}', OBJ_TYPES[obj.type], tree=t, obj=idx - root),
+                    lambda obj=obj: image_for_object(obj)))
+
+    # Bildobjekte, die zu keinem Baum gehören
+    orphans = [o for o in objects if o.type in IMAGE_TYPES and o.index not in in_tree]
+    if orphans:
+        groups.append(Group('orphans', 'Objekte außerhalb aller Bäume', [
+            make_item(Item(f'Objekt {o.index}', OBJ_TYPES[o.type]), lambda o=o: image_for_object(o))
+            for o in orphans]))
+
+    # Freie Bilder
+    if h['nimages']:
+        def free_image(i: int) -> dict:
+            o = r.l(h['frimg'] + 4 * i)
+            used_bitblk.add(o)
+            return _parse_bitblk(r, o)
+        groups.append(Group('free', 'Freie Bilder', [
+            make_item(Item(f'Bild {i}', 'BITBLK'), lambda i=i: free_image(i))
+            for i in range(h['nimages'])]))
+
+    # Bildblöcke, auf die nichts verweist
+    unref: list[Item] = []
+    for i in range(h['nib']):
+        o = h['iconblk'] + i * SIZEOF_ICONBLK
+        if o not in used_iconblk:
+            unref.append(make_item(Item(f'ICONBLK {i}', 'ICONBLK'),
+                                   lambda o=o, i=i: _parse_iconblk(r, o, warnings, f'ICONBLK {i}')))
+    for i in range(h['nbb']):
+        o = h['bitblk'] + i * SIZEOF_BITBLK
+        if o not in used_bitblk:
+            unref.append(make_item(Item(f'BITBLK {i}', 'BITBLK'), lambda o=o: _parse_bitblk(r, o)))
+    for i, c in enumerate(cicons):
+        if i not in used_cicon:
+            unref.append(make_item(Item(f'CICONBLK {i}', 'CICONBLK'), lambda c=c: c))
+    if unref:
+        groups.append(Group('unref', 'Nicht referenzierte Bildblöcke', unref))
+
+    planes = {1}
+    for g in groups:
+        for it in g.items:
+            planes.update(it.variants)
+
+    return Resource(
+        endian='Little-Endian (PC-GEM)' if r.little else 'Big-Endian (Atari)',
+        header=h, extended=extended, file_size=size,
+        object_count=len(objects), cicon_count=len(cicons),
+        groups=groups, planes=sorted(planes), warnings=warnings,
+    )
+
+
+def parse_def(data: bytes) -> DefNames:
+    """
+    *.DEF des Atari-RCS: Wort Anzahl, dann je Eintrag 16 Byte:
+      +0 Wort (unbenutzt) · +2 Wort Index · +4 Art · +5 Typ · +6 Name (10)
+    Art 0 = Baum (Index = Baumnummer), Art 1 = Objekt (Index = Baum·256 + Objekt).
+    Baumtypen: 0 unbekannt, 1 Panel, 2 Menü, 3 Dialog, 4 Alert, 5 freier Baum.
+    """
+    r = Reader(data, little=False)
+    count = r.w(0)
+    if 2 + count * 16 > r.len:
+        raise RscError('DEF-Datei: Anzahl der Einträge passt nicht zur Dateigröße')
+    trees: dict[int, str] = {}
+    objects: dict[tuple[int, int], str] = {}
+    for i in range(count):
+        e = 2 + i * 16
+        index, kind, typ = r.w(e + 2), r.b(e + 4), r.b(e + 5)
+        name = r.str(e + 6, 10)
+        if not name:
+            continue
+        if kind == 0 and typ != 4:
+            trees[index] = name
+        elif kind == 1:
+            objects[(index >> 8, index & 0xff)] = name
+    return DefNames(trees, objects)
+
+
+def parse_file(path: str | Path) -> Resource:
+    return parse(Path(path).read_bytes())
+
+
+def find_def(rsc_path: str | Path) -> Path | None:
+    """Sucht die zur RSC gehörende DEF-Datei (gleicher Name, beliebige Schreibweise)."""
+    p = Path(rsc_path)
+    stem = p.stem.lower()
+    try:
+        for c in p.parent.iterdir():
+            if c.stem.lower() == stem and c.suffix.lower() == '.def':
+                return c
+    except OSError:
+        pass
+    return None
