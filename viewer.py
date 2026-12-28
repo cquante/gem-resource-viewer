@@ -3,6 +3,7 @@
 GEM-RSC-Anzeiger
 
 Zeigt den Inhalt einer GEM-Resource-Datei:
+  - Datei:   Kopffelder mit Bedeutung und Belegungsplan aller Bytes
   - Bäume:   alle Objektbäume als Gliederung mit Typ, Inhalt, Lage, Flags, Status
   - Menüs:   die Menübäume als Leiste mit den Menükästen nebeneinander, wie vom AES;
              das Desk-Menü wahlweise wie nach menu_bar() ohne Accessories
@@ -11,7 +12,6 @@ Zeigt den Inhalt einer GEM-Resource-Datei:
   - Bilder:  senkrecht nach Bäumen gruppiert in Objektreihenfolge,
              waagerecht nach Anzahl der Bitebenen
   - Mauszeiger: Zeigerdateien wie EMUCURS.RSC, gezeichnet wie vom VDI, mit Hotspot
-  - Datei:   Kopffelder mit Bedeutung und Belegungsplan aller Bytes
 
 Aufruf:  python3 viewer.py [DATEI.RSC] [NAMENSDATEI]
 Einrichten im Startmenü mit .rsc-Zuordnung (KDE u. a.):  ./install.sh   (--uninstall entfernt es)
@@ -64,7 +64,7 @@ BACKGROUNDS = {
     'desktop': 'Desktop-Raster',
 }
 
-TABS = ('trees', 'menus', 'dialogs', 'strings', 'images', 'cursors', 'file')    # Reihenfolge der Reiter
+TABS = ('file', 'trees', 'menus', 'dialogs', 'strings', 'images', 'cursors')    # Reihenfolge der Reiter
 TAB_TITLES = {'trees': 'Bäume', 'menus': 'Menüs', 'dialogs': 'Dialoge', 'strings': 'Strings', 'images': 'Bilder',
               'cursors': 'Mauszeiger', 'file': 'Datei'}
 DEFAULT_ZOOM = {'menus': 1, 'dialogs': 1, 'strings': 1, 'images': 3, 'cursors': 8}   # Reiter mit Grafik
