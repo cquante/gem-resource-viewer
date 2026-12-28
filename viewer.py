@@ -23,7 +23,8 @@ from array import array
 from pathlib import Path
 
 from PyQt6.QtCore import QSettings, Qt
-from PyQt6.QtGui import QAction, QColor, QFont, QFontDatabase, QImage, QKeySequence, QPainter, QPalette, QPixmap
+from PyQt6.QtGui import (QAction, QColor, QFont, QFontDatabase, QIcon, QImage, QKeySequence, QPainter,
+                         QPalette, QPixmap)
 from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QGridLayout, QLabel,
     QHBoxLayout, QMainWindow, QMessageBox, QPushButton, QSpinBox, QStackedWidget, QStyle,
@@ -248,6 +249,8 @@ class Viewer(QMainWindow):
         self.background = s.value('background', 'checker')
         if self.background not in BACKGROUNDS:
             self.background = 'checker'
+        self.raster_pattern = max(0, min(7, int(s.value('rasterPattern', 4))))   # IP_4PATT
+        self.raster_color = max(-1, min(15, int(s.value('rasterColor', -1))))   # -1 = automatisch
         self.screen_key = s.value('screen', 'vga16')
         if self.screen_key not in objdraw.SCREEN_MODES:
             self.screen_key = 'vga16'
@@ -330,13 +333,6 @@ class Viewer(QMainWindow):
         self.palette_box.currentIndexChanged.connect(self.set_palette)
         tb.addWidget(self.palette_box)
 
-        tb.addWidget(QLabel('  Hintergrund '))
-        self.bg_box = QComboBox()
-        for key, name in BACKGROUNDS.items():
-            self.bg_box.addItem(name, key)
-        self.bg_box.setCurrentIndex(list(BACKGROUNDS).index(self.background))
-        self.bg_box.currentIndexChanged.connect(self.set_background)
-        tb.addWidget(self.bg_box)
         tb.addSeparator()
 
         self.sel_box = QCheckBox('Ausgewählt')
@@ -373,6 +369,29 @@ class Viewer(QMainWindow):
         self.threed_box.setChecked(self.threed)
         self.threed_box.toggled.connect(self.set_threed)
         tb2.addWidget(self.threed_box)
+        tb2.addSeparator()
+
+        tb2.addWidget(QLabel(' Hintergrund '))
+        self.bg_box = QComboBox()
+        for key, name in BACKGROUNDS.items():
+            self.bg_box.addItem(name, key)
+        self.bg_box.setCurrentIndex(list(BACKGROUNDS).index(self.background))
+        self.bg_box.currentIndexChanged.connect(self.set_background)
+        tb2.addWidget(self.bg_box)
+        self.pattern_box = QComboBox()
+        self.pattern_box.setToolTip('Füllmuster des Desktops wie im EmuTOS-Dialog „Set background“ (0 = hohl, 7 = voll)')
+        for n in range(8):
+            self.pattern_box.addItem(self._pattern_icon(n), f'Muster {n}', n)
+        self.pattern_box.setCurrentIndex(self.raster_pattern)
+        self.pattern_box.currentIndexChanged.connect(self.set_raster_pattern)
+        self.color_box = QComboBox()
+        self.color_box.setToolTip('Farbe des Desktop-Rasters; automatisch = wie EmuTOS (1 Ebene schwarz, sonst grün).\n'
+                                  'Farben, die die Auflösung nicht hat, werden wie im AES zu Schwarz.')
+        self._fill_color_box()
+        self.color_box.currentIndexChanged.connect(self.set_raster_color)
+        self.raster_actions = [tb2.addWidget(self.pattern_box), tb2.addWidget(self.color_box)]
+        for act in self.raster_actions:
+            act.setVisible(self.background == 'desktop')
 
         # Inhalt
         self.info = QLabel()
@@ -456,26 +475,61 @@ class Viewer(QMainWindow):
         else:
             p.fillRect(rect, QColor({'white': '#ffffff', 'gray': '#808080', 'black': '#000000'}[bg]))
 
+    @staticmethod
+    def _pattern_rows(pattern: int) -> tuple[int, int, int, int]:
+        """Musterwörter wie gr_rect: 0 hohl, 1..6 VDI-Füllmuster (DITHER), 7 voll."""
+        if pattern == objdraw.IP_HOLLOW:
+            return (0, 0, 0, 0)
+        if pattern == objdraw.IP_SOLID:
+            return (0xFFFF,) * 4
+        return objdraw.DITHER[pattern - 1]
+
+    def _pattern_icon(self, pattern: int) -> QIcon:
+        img = QImage(16, 16, QImage.Format.Format_RGB32)
+        rows = self._pattern_rows(pattern)
+        for y in range(16):
+            for x in range(16):
+                img.setPixel(x, y, 0xFF000000 if (rows[y & 3] >> (15 - x)) & 1 else 0xFFFFFFFF)
+        return QIcon(QPixmap.fromImage(img))
+
+    def _fill_color_box(self):
+        box = self.color_box
+        box.blockSignals(True)
+        box.clear()
+        box.addItem('Farbe automatisch', -1)
+        for pen in range(16):
+            swatch = QPixmap(14, 14)
+            swatch.fill(QColor(render.pen_rgb(self.pal, pen)))
+            box.addItem(QIcon(swatch), f'Farbe {render.pen_name(pen)}', pen)
+        box.setCurrentIndex(self.raster_color + 1)
+        box.blockSignals(False)
+
     def _desktop_raster(self, view: BitmapView) -> QPixmap:
         """
-        Desktop-Hintergrund von EmuTOS (desk/deskapp.c, INF_Q1/Q3/Q5_DEFAULT): Füllmuster 4
-        (50-%-Schachbrett) in Schwarz bei 1 Ebene, sonst in Grün, mit gr_rect im Modus REPLACE
-        gezeichnet – die übrigen Pixel sind weiß. Ein Rasterpunkt je Bildpixel, damit man sieht,
-        wie das Raster mit den Maskenrändern der Icons zusammenwirkt.
+        Desktop-Hintergrund von EmuTOS, eingestellt wie im Dialog „Set background“: Füllmuster
+        0–7 und VDI-Farbe 0–15, gezeichnet mit gr_rect im Modus REPLACE (gesetzte Musterbits in
+        der Farbe, die übrigen weiß). Voreinstellung wie desk/deskapp.c (INF_Q1/Q3/Q5_DEFAULT):
+        Muster 4 in Schwarz bei 1 Ebene, sonst in Grün. Ein Rasterpunkt je Bildpixel, damit man
+        sieht, wie das Raster mit den Maskenrändern der Icons zusammenwirkt.
         """
         planes = view.bg_planes or self.screen_mode.planes
         hp = render.hw_palette(self.pal, planes)
-        pen = objdraw.BLACK if planes == 1 else objdraw.GREEN
+        pen = self.raster_color
+        if pen < 0:
+            pen = objdraw.BLACK if planes == 1 else objdraw.GREEN
+        if pen >= 1 << planes:
+            pen = objdraw.BLACK                # validate_color_index
         fg = hp[render.vdi_to_hw(pen, planes)]
         white = hp[0]
-        key = (view.zoom, view.zoom_y, fg, white)
+        key = (view.zoom, view.zoom_y, fg, white, self.raster_pattern)
         tile = self._raster_cache.get(key)
         if tile is None:
-            img = QImage(2, 2, QImage.Format.Format_RGB32)
-            for y in range(2):
-                for x in range(2):       # DITHER[3]: 0xAAAA / 0x5555 – gesetzt, wenn x + y gerade
-                    img.setPixel(x, y, 0xFF000000 | (fg if (x + y) % 2 == 0 else white))
-            img = img.scaled(2 * view.zoom, 2 * view.zoom_y)   # ohne Glättung
+            rows = self._pattern_rows(self.raster_pattern)
+            img = QImage(16, 4, QImage.Format.Format_RGB32)
+            for y in range(4):
+                for x in range(16):
+                    img.setPixel(x, y, 0xFF000000 | (fg if (rows[y] >> (15 - x)) & 1 else white))
+            img = img.scaled(16 * view.zoom, 4 * view.zoom_y)   # ohne Glättung
             tile = self._raster_cache[key] = QPixmap.fromImage(img)
         return tile
 
@@ -918,11 +972,27 @@ class Viewer(QMainWindow):
     def set_palette(self, index: int):
         self.palette_key = self.palette_box.itemData(index)
         self.settings.setValue('palette', self.palette_key)
+        self._fill_color_box()                 # Farbmuster in der neuen Palette
         self.rebuild()
 
     def set_background(self, index: int):
         self.background = self.bg_box.itemData(index)
         self.settings.setValue('background', self.background)
+        for act in self.raster_actions:
+            act.setVisible(self.background == 'desktop')
+        self._repaint_views()
+
+    def set_raster_pattern(self, index: int):
+        self.raster_pattern = self.pattern_box.itemData(index)
+        self.settings.setValue('rasterPattern', self.raster_pattern)
+        self._repaint_views()
+
+    def set_raster_color(self, index: int):
+        self.raster_color = self.color_box.itemData(index)
+        self.settings.setValue('rasterColor', self.raster_color)
+        self._repaint_views()
+
+    def _repaint_views(self):
         self.table.viewport().update()
         self.dialogs_table.viewport().update()
         self.strings_table.viewport().update()
