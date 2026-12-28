@@ -15,7 +15,8 @@ Zeigt den Inhalt einer GEM-Resource-Datei:
 
 Aufruf:  python3 viewer.py [DATEI.RSC] [NAMENSDATEI]
 
-Jedes Bild lässt sich über die rechte Maustaste als PNG speichern oder kopieren.
+Jedes Bild lässt sich über die rechte Maustaste als PNG speichern oder kopieren;
+„Alle exportieren…“ speichert alle Bilder des gewählten Reiters auf einmal.
 
 Eine gleichnamige Namensdatei neben der RSC wird automatisch mitgeladen, gesucht
 wie von EmuTOS' erd in der Reihenfolge HRD, DEF, RSD, DFN.
@@ -36,7 +37,8 @@ from PyQt6.QtGui import (QAction, QColor, QFont, QFontDatabase, QIcon, QImage, Q
                          QPalette, QPen, QPixmap)
 from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QGridLayout, QLabel,
-    QHBoxLayout, QMainWindow, QMenu, QMessageBox, QPushButton, QSpinBox, QSplitter, QStackedWidget, QStyle,
+    QHBoxLayout, QMainWindow, QMenu, QMessageBox, QProgressDialog, QPushButton, QSpinBox, QSplitter,
+    QStackedWidget, QStyle,
     QTableWidget, QTableWidgetItem, QTabWidget, QToolBar, QToolTip, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
@@ -66,6 +68,7 @@ TAB_TITLES = {'trees': 'Bäume', 'menus': 'Menüs', 'dialogs': 'Dialoge', 'strin
               'cursors': 'Mauszeiger', 'file': 'Datei'}
 DEFAULT_ZOOM = {'menus': 1, 'dialogs': 1, 'strings': 1, 'images': 3, 'cursors': 8}   # Reiter mit Grafik
 HOTSPOT_COLOR = QColor('#e00000')
+EXPORT_TABS = ('menus', 'dialogs', 'strings', 'images', 'cursors')     # Reiter mit Bildern
 DIALOG_PLANES = (1, 2, 4, 8)          # wählbare Farbtiefen für Menüs und Dialoge (2 bis 256 Farben)
 TREE_KINDS = {0: 'unbekannt', 1: 'Panel', 2: 'Menü', 3: 'Dialog', 5: 'freier Baum'}
 TREE_COLUMNS = ['Objekt', 'Typ', 'Inhalt', 'Position', 'Größe', 'Flags', 'Status', 'ob_spec']
@@ -438,6 +441,13 @@ class Viewer(QMainWindow):
         self.palette_box.setCurrentIndex(list(PALETTES).index(self.palette_key))
         self.palette_box.currentIndexChanged.connect(self.set_palette)
         tb.addWidget(self.palette_box)
+        tb.addSeparator()
+        self.act_export_all = QAction(style.standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton),
+                                      'Alle exportieren…', self)
+        self.act_export_all.setToolTip('Alle Bilder des gewählten Reiters als PNG in ein Verzeichnis speichern')
+        self.act_export_all.triggered.connect(self.export_all)
+        self.act_export_all.setEnabled(False)
+        tb.addAction(self.act_export_all)
 
         # Werkzeugleiste 2: Darstellung von Menüs, Dialogen und Alerts
         self.addToolBarBreak()
@@ -770,6 +780,7 @@ class Viewer(QMainWindow):
         """Reiter neu aufbauen (ohne Angabe: alle) und die Zusammenfassung erneuern."""
         res = self.resource
         self.act_reload.setEnabled(res is not None)
+        self.act_export_all.setEnabled(res is not None and self.current_tab in EXPORT_TABS)
         if res is None:
             self.stack.setCurrentIndex(0)
             self.info.hide()
@@ -1397,6 +1408,88 @@ class Viewer(QMainWindow):
         QMessageBox.warning(self, 'Speichern fehlgeschlagen', f'{path}\n\nDie Datei ließ sich nicht schreiben.')
         return False
 
+    def tab_views(self, tab: str) -> list[BitmapView]:
+        """Alle Bilder eines Reiters in Tabellenreihenfolge (Zeile für Zeile, Spalte für Spalte)."""
+        table = {'menus': self.menus_table, 'dialogs': self.dialogs_table, 'strings': self.strings_table,
+                 'images': self.table, 'cursors': self.cursors_table}.get(tab)
+        views: list[BitmapView] = []
+        if table is None:
+            return views
+        for row in range(table.rowCount()):
+            for col in range(table.columnCount()):
+                cell = table.cellWidget(row, col)
+                if cell is not None:
+                    views.extend(cell.findChildren(BitmapView))
+        return views
+
+    def export_all(self):
+        """Alle Bilder des gewählten Reiters als PNG in ein Verzeichnis speichern."""
+        tab = self.current_tab
+        views = self.tab_views(tab)
+        title = TAB_TITLES[tab]
+        if not views:
+            QMessageBox.information(self, 'Alle exportieren', f'Der Reiter „{title}“ enthält keine Bilder.')
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle('Alle exportieren')
+        box.setText(f'{plural(len(views), "Bild", "Bilder")} aus dem Reiter „{title}“ als PNG speichern.')
+        box.setInformativeText('Originalgröße: ein Pixel je Bildschirmpixel, durchsichtig, wo nichts gezeichnet ist.\n'
+                               'Wie angezeigt: mit Zoom, Pixelform, Hintergrund und Hotspot.')
+        original = box.addButton('Originalgröße', QMessageBox.ButtonRole.AcceptRole)
+        shown = box.addButton('Wie angezeigt', QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        if box.clickedButton() not in (original, shown):
+            return
+        as_shown = box.clickedButton() is shown
+        start = self.settings.value('exportDir') or str(self.rsc_path.parent)
+        folder = QFileDialog.getExistingDirectory(self, 'Verzeichnis für die PNG-Dateien', start)
+        if folder:
+            self.export_views(views, Path(folder), as_shown, ask=True)
+
+    def export_views(self, views: list[BitmapView], folder: Path, as_shown: bool, ask: bool = False) -> int:
+        """Bilder als PNG nach `folder` schreiben; liefert die Anzahl geschriebener Dateien."""
+        names: list[str] = []
+        used: dict[str, int] = {}
+        for v in views:                                   # gleiche Namen durchnummerieren
+            name = self.export_name(v, as_shown)
+            n = used.get(name, 0) + 1
+            used[name] = n
+            names.append(name if n == 1 else name.replace('.png', f'_{n}.png'))
+        existing = [n for n in names if (folder / n).exists()]
+        if ask and existing:
+            answer = QMessageBox.question(
+                self, 'Dateien überschreiben?',
+                f'{plural(len(existing), "Datei gibt", "Dateien gibt")} es in {folder} schon, '
+                f'z. B. {existing[0]}.\n\nÜberschreiben?')
+            if answer != QMessageBox.StandardButton.Yes:
+                return 0
+        progress = QProgressDialog('PNG-Dateien werden gespeichert …', 'Abbrechen', 0, len(views), self)
+        progress.setWindowTitle('Alle exportieren')
+        progress.setMinimumDuration(500)
+        written = 0
+        failed: list[str] = []
+        for i, (view, name) in enumerate(zip(views, names)):
+            progress.setValue(i)
+            if progress.wasCanceled():
+                break
+            img = self.export_image(view, as_shown)
+            if img is None or not img.save(str(folder / name), 'PNG'):
+                failed.append(name)
+            else:
+                written += 1
+        progress.setValue(len(views))
+        self.settings.setValue('exportDir', str(folder))
+        message = f'{plural(written, "PNG-Datei", "PNG-Dateien")} gespeichert in {folder}'
+        self.statusBar().showMessage(message, 8000)
+        if ask:
+            if failed:
+                QMessageBox.warning(self, 'Alle exportieren', f'{message}.\n\nNicht geschrieben: {", ".join(failed[:10])}'
+                                    + (' …' if len(failed) > 10 else ''))
+            else:
+                QMessageBox.information(self, 'Alle exportieren', message + '.')
+        return written
+
     def copy_image(self, view: BitmapView, as_shown: bool):
         img = self.export_image(view, as_shown)
         if img is not None:
@@ -1408,6 +1501,7 @@ class Viewer(QMainWindow):
     def tab_changed(self, _index: int):
         tab = self.current_tab
         self.settings.setValue('tab', tab)
+        self.act_export_all.setEnabled(self.resource is not None and tab in EXPORT_TABS)
         self.zoom_box.setEnabled(tab in self.zooms)
         if tab in self.zooms:
             self.zoom_box.blockSignals(True)
