@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-import multilang
 import objinfo
 from objdraw import (ADJ3DOUT, ADJ3DSTD, BLACK, G_BOX, G_IBOX, G_IMAGE, G_TITLE, HIDETREE, MAX_DEPTH,
                      OUTLINED, SHADOWED, Drawer, Obj, Screen, ScreenMode)
@@ -34,13 +33,13 @@ class Layout:
     menu: int = 0                                     # Anzahl Menükästen (0 = kein Menü)
 
 
-def label(o: Object, names: DefNames | None, lang: int = 0) -> str:
+def label(o: Object, names: DefNames | None) -> str:
     parts = [f'Obj {o.obj}']
     name = names.objects.get((o.tree, o.obj)) if names and o.tree is not None else None
     if name:
         parts.append(name)
     parts.append(objinfo.type_name(o))
-    content = objinfo.content(o, lang)
+    content = objinfo.content(o)
     if content:
         parts.append(content)
     for desc in (objinfo.flag_names(o.flags), objinfo.state_names(o.state)):
@@ -49,12 +48,11 @@ def label(o: Object, names: DefNames | None, lang: int = 0) -> str:
     return ' · '.join(parts)
 
 
-def _convert(o: Object, mode: ScreenMode, names: DefNames | None, lang: int = 0) -> Obj:
+def _convert(o: Object, mode: ScreenMode, names: DefNames | None) -> Obj:
     x, y, w, h = objinfo.pixels(o, mode.font.width, mode.font.height, mode.width)
     item = o.item if o.item is not None and o.item.kind != 'error' else None
     ob = Obj(o.type, x, y, w, h, flags=o.flags, state=o.state, spec=o.spec,
-             text=multilang.pick(o.text, lang) or b'', ted=multilang.pick_ted(o.ted, o.type, lang),
-             label=label(o, names, lang), key=o.index)
+             text=o.text or b'', ted=o.ted, label=label(o, names), key=o.index)
     if item is not None:
         if o.type == G_IMAGE:
             ob.image, ob.image_color = item.variants[1].data, item.color
@@ -77,12 +75,12 @@ def _extent(ob: Obj, ax: int, ay: int) -> list[Box]:
 
 
 def _subtree(o: Object, mode: ScreenMode, names: DefNames | None,
-             ax: int | None = None, ay: int | None = None, lang: int = 0) -> tuple[Obj, list[Box]]:
+             ax: int | None = None, ay: int | None = None) -> tuple[Obj, list[Box]]:
     """
     Teilbaum ab `o` umwandeln, wie ob_draw(tree, o, MAX_DEPTH) ihn zeichnet.
     (ax, ay): absolute Lage von `o`; ohne Angabe seine eigenen Koordinaten.
     """
-    top = _convert(o, mode, names, lang)
+    top = _convert(o, mode, names)
     ax = top.x if ax is None else ax
     ay = top.y if ay is None else ay
     boxes: list[Box] = []
@@ -92,7 +90,7 @@ def _subtree(o: Object, mode: ScreenMode, names: DefNames | None,
         boxes.extend(_extent(ob, x, y))
         if depth <= MAX_DEPTH and not ob.flags & HIDETREE:
             for c in src.children:
-                cob = _convert(c, mode, names, lang)
+                cob = _convert(c, mode, names)
                 ob.children.append(cob)
                 todo.append((cob, c, x + cob.x, y + cob.y, depth + 1))
     return top, boxes
@@ -135,17 +133,17 @@ def is_menu(tree: Tree, names: DefNames | None = None) -> bool:
 
 
 def layout(tree: Tree, mode: ScreenMode, names: DefNames | None = None,
-           as_menu: bool = True, lang: int = 0) -> Layout | None:
-    """Zeichenbäume und Ausdehnung bestimmen (noch ohne zu zeichnen); lang: siehe multilang."""
+           as_menu: bool = True) -> Layout | None:
+    """Zeichenbäume und Ausdehnung bestimmen (noch ohne zu zeichnen)."""
     if tree.root is None:
         return None
     if as_menu and is_menu(tree, names):
-        return _menu_layout(tree, mode, names, lang)
-    root, boxes = _subtree(tree.root, mode, names, lang=lang)
+        return _menu_layout(tree, mode, names)
+    root, boxes = _subtree(tree.root, mode, names)
     return _finish(Layout([(root, root.x, root.y)]), boxes)
 
 
-def _menu_layout(tree: Tree, mode: ScreenMode, names: DefNames | None, lang: int = 0) -> Layout:
+def _menu_layout(tree: Tree, mode: ScreenMode, names: DefNames | None) -> Layout:
     bar_o, menus_o, boxes_o = menu_parts(tree)
     root = _convert(tree.root, mode, names)
     menus = _convert(menus_o, mode, names)
@@ -153,7 +151,7 @@ def _menu_layout(tree: Tree, mode: ScreenMode, names: DefNames | None, lang: int
     # mn_bar: Leiste bis zum rechten Bildschirmrand, darunter eine Trennlinie
     pos = _convert(bar_o, mode, names)
     bx, by = root.x + pos.x, root.y + pos.y
-    bar, boxes = _subtree(bar_o, mode, names, bx, by, lang)
+    bar, boxes = _subtree(bar_o, mode, names, bx, by)
     bar.w = mode.width - bar.x
     boxes.extend(_extent(bar, bx, by))
     lay = Layout([(bar, bx, by)], menu=len(boxes_o))
@@ -168,7 +166,7 @@ def _menu_layout(tree: Tree, mode: ScreenMode, names: DefNames | None, lang: int
         ax, ay = base_x + pos.x, base_y + pos.y
         if cursor is not None and ax < cursor:
             ax = cursor
-        sub, ext = _subtree(o, mode, names, ax, ay, lang)
+        sub, ext = _subtree(o, mode, names, ax, ay)
         lay.parts.append((sub, ax, ay))
         boxes.extend(ext)
         cursor = max(b[2] for b in ext) + MENU_GAP

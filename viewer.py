@@ -33,7 +33,6 @@ from PyQt6.QtWidgets import (
 
 import alerts
 import dialogs
-import multilang
 import objdraw
 import objinfo
 import render
@@ -250,7 +249,6 @@ class Viewer(QMainWindow):
         self.selected = False
         self.split = s.value('split', False, type=bool)
         self.draw_char = s.value('drawChar', True, type=bool)
-        self.lang = multilang.ORIGINAL         # bewusst nicht gespeichert: Voreinstellung „unverändert“
 
         self.resource: rsc.Resource | None = None
         self._dialog_cache: dict[tuple, objdraw.Screen] = {}
@@ -368,18 +366,6 @@ class Viewer(QMainWindow):
         self.threed_box.setChecked(self.threed)
         self.threed_box.toggled.connect(self.set_threed)
         tb2.addWidget(self.threed_box)
-        tb2.addSeparator()
-        tb2.addWidget(QLabel(' Mehrsprachige Texte '))
-        self.lang_box = QComboBox()
-        for key, name in multilang.NAMES.items():
-            self.lang_box.addItem(name, key)
-        self.lang_box.setToolTip(
-            'Manche Programme (z. B. ORCS) speichern zwei Sprachen in einem Text, getrennt durch LF\n'
-            '(0x0A, im Atari-Zeichensatz eine Glocke). Das AES zeichnet beide Teile; hier lässt sich\n'
-            'eine Fassung wählen. Getrennt werden nur Texte mit genau einem LF und Text auf beiden\n'
-            'Seiten; Eingaben in Eingabefeldern bleiben unverändert.')
-        self.lang_box.currentIndexChanged.connect(self.set_lang)
-        tb2.addWidget(self.lang_box)
 
         # Inhalt
         self.info = QLabel()
@@ -618,30 +604,24 @@ class Viewer(QMainWindow):
             name = self.names.strings.get(s.index) if self.names else None
             lines = [f'{s.index}' + (f' · {name}' if name else '')]
             alert = None
-            raw = multilang.pick(s.raw, self.lang)
             if s.error:
                 lines.append(f'Fehler: {s.error}')
-            elif alerts.is_alert(raw):
-                alert, img = alerts.render(raw, mode, self.pal, self.threed)
+            elif alerts.is_alert(s.raw):
+                alert, img = alerts.render(s.raw, mode, self.pal, self.threed)
                 lines.append(f'Alert · {alert.icon_name}')
                 lines.append(f'{plural(len(alert.lines), "Zeile", "Zeilen")}, '
                              f'{plural(len(alert.buttons), "Knopf", "Knöpfe")}')
                 lines.extend(f'⚠ {w}' for w in alert.warnings)
             else:
-                lines.append(f'String · {plural(len(raw), "Zeichen", "Zeichen")}')
-            if raw is not s.raw:
-                lines.append(f'{multilang.NAMES[self.lang]} des mehrsprachigen Textes')
+                lines.append(f'String · {plural(len(s.raw), "Zeichen", "Zeichen")}')
 
             info = QTableWidgetItem('\n'.join(lines))
             info.setTextAlignment(TOP_LEFT)
             t.setItem(row, 0, info)
-            text = QTableWidgetItem(visible_text(raw))
+            text = QTableWidgetItem(visible_text(s.raw))
             text.setFont(mono)
             text.setTextAlignment(TOP_LEFT)
-            tip = f'Offset 0x{s.offset:04X}, {len(s.raw)} Byte'
-            if raw is not s.raw:
-                tip += f'\nvollständig: {visible_text(s.raw)}'
-            text.setToolTip(tip)
+            text.setToolTip(f'Offset 0x{s.offset:04X}, {len(s.raw)} Byte')
             t.setItem(row, 1, text)
 
             if alert is not None:
@@ -688,9 +668,9 @@ class Viewer(QMainWindow):
                 if name:
                     label += f' · {name}'
                 typ = objinfo.type_name(obj) + (f' ({obj.ext_type})' if obj.ext_type else '')
-                item = QTreeWidgetItem([label, typ, objinfo.content(obj, self.lang), objinfo.position(obj),
+                item = QTreeWidgetItem([label, typ, objinfo.content(obj), objinfo.position(obj),
                                         objinfo.size(obj), objinfo.flag_names(obj.flags),
-                                        objinfo.state_names(obj.state), objinfo.details(obj, self.lang)])
+                                        objinfo.state_names(obj.state), objinfo.details(obj)])
                 item.setData(0, Qt.ItemDataRole.UserRole, ('obj', obj.index))
                 item.setFont(2, mono)                          # RSC-Texte sind für Festbreite gesetzt
                 tip = objinfo.tooltip(obj, wchar, hchar, mode.name)
@@ -764,14 +744,14 @@ class Viewer(QMainWindow):
             if kind:
                 lines.append(kind)
             lines.append(plural(len(tree.objects), 'Objekt', 'Objekte'))
-            lay = dialogs.layout(tree, mode, self.names, lang=self.lang) if tree.error is None else None
+            lay = dialogs.layout(tree, mode, self.names) if tree.error is None else None
             if lay is None:
                 lines.append(f'Fehler: {tree.error}' if tree.error else 'leer')
             else:
                 if lay.menu:
                     lines.append(f'Leiste und {plural(lay.menu, "Menükasten", "Menükästen")}')
                 lines.append(f'{lay.w}×{lay.h} Pixel')
-                key = (tree.index, self.screen_key, self.threed, self.lang)
+                key = (tree.index, self.screen_key, self.threed)
                 view = BitmapView(None, zoom, self, f'Baum {tree.index}', zoom_y=zoom * mode.aspect,
                                   size=(lay.w, lay.h), factory=lambda lay=lay, key=key: self._draw_tree(lay, key),
                                   on_click=self.locate_object)
@@ -871,9 +851,6 @@ class Viewer(QMainWindow):
             + (f' ({plural(n_alerts, "Alert", "Alerts")})' if n_alerts else ''),
             'Ebenen: ' + ', '.join(map(str, res.planes)),
         ]
-        n_lang = multilang.count(res)
-        if n_lang >= multilang.HINT_MIN:
-            parts.append(f'{n_lang} mehrsprachige Texte (durch LF getrennt, siehe „Mehrsprachige Texte“)')
         if self.def_path and self.names:
             parts.append(f'Namen aus {self.def_path.name}')
         warnings = self._warnings()
@@ -924,10 +901,6 @@ class Viewer(QMainWindow):
         self.screen_key = self.screen_box.itemData(index)
         self.settings.setValue('screen', self.screen_key)
         self.rebuild('strings', 'trees', 'dialogs')
-
-    def set_lang(self, index: int):
-        self.lang = self.lang_box.itemData(index)
-        self.rebuild('trees', 'dialogs', 'strings')
 
     def set_threed(self, on: bool):
         self.threed = on
