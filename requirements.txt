@@ -1,0 +1,2 @@
+# Einzige Abhängigkeit des Viewers (Debian/Ubuntu alternativ: sudo apt install python3-pyqt6)
+PyQt6>=6.4

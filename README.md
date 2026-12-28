@@ -2,6 +2,8 @@
 
 **English** · [Deutsch](README.de.md)
 
+[![Tests](https://github.com/cquante/gem-resource-viewer/actions/workflows/tests.yml/badge.svg)](https://github.com/cquante/gem-resource-viewer/actions/workflows/tests.yml)
+
 A viewer for GEM resource files (`*.RSC`) of the Atari ST/TT/Falcon and PC GEM.
 It shows what the file contains and draws dialogs, menus, alerts, icons and mouse
 cursors exactly the way the AES of EmuTOS puts them on the screen.
@@ -65,6 +67,7 @@ Python 3.10 or newer (developed and tested with 3.14) and PyQt6, nothing else.
 
 ```
 sudo apt install python3-pyqt6        # Debian, Ubuntu, Kubuntu
+pip install -r requirements.txt       # or with pip
 python3 src/viewer.py FILE.RSC
 ```
 
@@ -89,7 +92,8 @@ python3 tests/run.py --corpus … --update-hashes
 
 The basic tests create their own test files (`tests/rscbuild.py`) and check the parser,
 name files, drawing, the file map, fuzzing, the translation and the user interface. Qt
-runs without a window, and the viewer's settings are left untouched.
+runs without a window, and the viewer's settings are left untouched. GitHub runs the basic
+tests on every push with Python 3.10 and 3.14.
 
 ## Layout
 
