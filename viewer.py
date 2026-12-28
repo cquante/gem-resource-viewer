@@ -14,6 +14,8 @@ Zeigt den Inhalt einer GEM-Resource-Datei:
 
 Aufruf:  python3 viewer.py [DATEI.RSC] [NAMENSDATEI]
 
+Jedes Bild lässt sich über die rechte Maustaste als PNG speichern oder kopieren.
+
 Eine gleichnamige Namensdatei neben der RSC wird automatisch mitgeladen, gesucht
 wie von EmuTOS' erd in der Reihenfolge HRD, DEF, RSD, DFN.
 Der zuletzt gewählte Reiter und alle Einstellungen bleiben über den Neustart erhalten.
@@ -22,6 +24,7 @@ Dateien lassen sich auch per Drag & Drop ins Fenster ziehen.
 
 from __future__ import annotations
 
+import re
 import sys
 from array import array
 from dataclasses import replace
@@ -32,7 +35,7 @@ from PyQt6.QtGui import (QAction, QColor, QFont, QFontDatabase, QIcon, QImage, Q
                          QPalette, QPen, QPixmap)
 from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QGridLayout, QLabel,
-    QHBoxLayout, QMainWindow, QMessageBox, QPushButton, QSpinBox, QStackedWidget, QStyle,
+    QHBoxLayout, QMainWindow, QMenu, QMessageBox, QPushButton, QSpinBox, QStackedWidget, QStyle,
     QTableWidget, QTableWidgetItem, QTabWidget, QToolBar, QTreeWidget, QTreeWidgetItem,
     QVBoxLayout, QWidget,
 )
@@ -218,6 +221,9 @@ class BitmapView(QWidget):
     def leaveEvent(self, event):
         self.viewer.show_status('')
 
+    def contextMenuEvent(self, event):
+        self.viewer.export_menu(self).exec(event.globalPos())
+
 
 class OutlineView(QTreeWidget):
     """
@@ -265,7 +271,7 @@ class Cell(QWidget):
                 tl.setContentsMargins(0, 0, 0, 0)
                 tl.setSpacing(1)
                 tl.addWidget(BitmapView(render.render_bits(bm, label), max(1, zoom // 2), viewer,
-                                        context, with_background=False))
+                                        f'{context} · {label}', with_background=False))
                 text = QLabel(label)
                 text.setFont(small)
                 tl.addWidget(text, alignment=Qt.AlignmentFlag.AlignHCenter)
@@ -769,7 +775,13 @@ class Viewer(QMainWindow):
             info = QTableWidgetItem(self._item_info(it))
             info.setTextAlignment(TOP_LEFT)
             t.setItem(row, 0, info)
-            context = f'{g.title} · {it.label}'
+            context = g.title
+            if g.kind == 'tree' and self.names and g.index in self.names.trees:
+                context += f' · {self.names.trees[g.index]}'
+            context += f' · {it.label}'
+            obj_name = self.names.objects.get((it.tree, it.obj)) if self.names and it.tree is not None else None
+            if obj_name:
+                context += f' · {obj_name}'
             for c, planes in enumerate(cols, 1):
                 if planes in it.variants:
                     t.setCellWidget(row, c, Cell(self, it, planes, f'{context} · {plural(planes, "Ebene", "Ebenen")}'))
@@ -819,7 +831,7 @@ class Viewer(QMainWindow):
                 box = QWidget()
                 lay = QVBoxLayout(box)
                 lay.setContentsMargins(8, 6, 8, 6)
-                lay.addWidget(BitmapView(img, zoom, self, f'String {s.index}', zoom_y=zoom * mode.aspect),
+                lay.addWidget(BitmapView(img, zoom, self, f'String {lines[0]}', zoom_y=zoom * mode.aspect),
                               alignment=TOP_LEFT)
                 lay.addStretch(1)
                 t.setCellWidget(row, 2, box)
@@ -956,7 +968,7 @@ class Viewer(QMainWindow):
                     lines.append('ohne Aufbau einer Menüleiste,\ngezeichnet ab der Wurzel')
                 lines.append(f'{lay.w}×{lay.h} Pixel')
                 key = (tree.index, self.screen_key, self.threed, planes, lay.desk_fixup)
-                view = BitmapView(None, zoom, self, f'Baum {tree.index}', zoom_y=zoom * mode.aspect,
+                view = BitmapView(None, zoom, self, lines[0], zoom_y=zoom * mode.aspect,
                                   size=(lay.w, lay.h),
                                   factory=lambda lay=lay, key=key: self._draw_tree(lay, key, dmode),
                                   on_click=self.locate_object, bg_planes=planes)
@@ -1165,6 +1177,69 @@ class Viewer(QMainWindow):
 
     def show_warnings(self, _link: str = ''):
         QMessageBox.information(self, 'Warnungen', '\n'.join(self._warnings()))
+
+    # ------------------------------------------------------------------ Export
+
+    def export_menu(self, view: BitmapView) -> QMenu:
+        """Kontextmenü eines Bildes: als PNG speichern oder kopieren, in Originalgröße oder wie angezeigt."""
+        menu = QMenu(self)
+        for text, slot in (
+                ('Als PNG speichern – Originalgröße…', lambda: self.save_png(view, False)),
+                ('Als PNG speichern – wie angezeigt…', lambda: self.save_png(view, True)),
+                (None, None),
+                ('Kopieren – Originalgröße', lambda: self.copy_image(view, False)),
+                ('Kopieren – wie angezeigt', lambda: self.copy_image(view, True))):
+            if text is None:
+                menu.addSeparator()
+            else:
+                menu.addAction(text).triggered.connect(slot)
+        return menu
+
+    @staticmethod
+    def export_image(view: BitmapView, as_shown: bool) -> QImage | None:
+        """
+        Originalgröße: ein Pixel je Bildschirmpixel, durchsichtig, wo nichts gezeichnet ist.
+        Wie angezeigt: mit Zoom, Pixelform, Hintergrund und Überlagerung (Hotspot).
+        """
+        if not view.ensure():
+            return None
+        if as_shown:
+            return view.grab().toImage()
+        return view.image.convertToFormat(QImage.Format.Format_ARGB32)
+
+    def export_name(self, view: BitmapView, as_shown: bool) -> str:
+        """Dateiname aus RSC-Name und Bildkontext, z. B. desktop_Baum-1_ADFFINFO.png."""
+        stem = self.rsc_path.stem if self.rsc_path else 'rsc'
+        ctx = re.sub(r'\s*·\s*', '_', view.context.strip())
+        ctx = re.sub(r'[^\w.-]', '', re.sub(r'\s+', '-', ctx))
+        zoom = f'_{view.zoom}x' if as_shown else ''
+        return f'{stem}_{ctx}{zoom}.png'
+
+    def save_png(self, view: BitmapView, as_shown: bool):
+        img = self.export_image(view, as_shown)
+        if img is None:
+            return
+        start = self.settings.value('exportDir') or (str(self.rsc_path.parent) if self.rsc_path else str(Path.home()))
+        path, _ = QFileDialog.getSaveFileName(self, 'Als PNG speichern', str(Path(start) / self.export_name(view, as_shown)),
+                                              'PNG-Bild (*.png)')
+        if path:
+            self.write_png(img, path)
+
+    def write_png(self, img: QImage, path: str) -> bool:
+        if not path.lower().endswith('.png'):
+            path += '.png'
+        if img.save(path, 'PNG'):
+            self.settings.setValue('exportDir', str(Path(path).parent))
+            self.statusBar().showMessage(f'Gespeichert: {path} ({img.width()}×{img.height()} Pixel)', 6000)
+            return True
+        QMessageBox.warning(self, 'Speichern fehlgeschlagen', f'{path}\n\nDie Datei ließ sich nicht schreiben.')
+        return False
+
+    def copy_image(self, view: BitmapView, as_shown: bool):
+        img = self.export_image(view, as_shown)
+        if img is not None:
+            QApplication.clipboard().setImage(img)
+            self.statusBar().showMessage(f'In die Zwischenablage kopiert ({img.width()}×{img.height()} Pixel)', 4000)
 
     # ------------------------------------------------------------------ Einstellungen
 
