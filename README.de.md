@@ -75,7 +75,7 @@ python3 src/viewer.py DATEI.RSC
 ## Einrichten unter KDE und anderen Desktops
 
 ```
-./install.sh                 Startbefehl, Eintrag im Startmenü (Grafik), Doppelklick auf .rsc
+./install.sh                 Startbefehl, Eintrag im Startmenü (Entwicklung), Doppelklick auf .rsc
 ./install.sh --set-default   auch dann Standardprogramm für .rsc, wenn schon ein anderes eingetragen ist
 ./install.sh --uninstall     alles wieder entfernen
 ```

@@ -210,7 +210,7 @@ Exec="$LAUNCHER" %F
 Path=$ROOT_DIR
 Icon=$icon
 Terminal=false
-Categories=Graphics;Viewer;
+Categories=Development;
 MimeType=$mime;
 StartupNotify=true
 EOF

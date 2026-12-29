@@ -75,7 +75,7 @@ python3 src/viewer.py FILE.RSC
 ## Setting up on KDE and other desktops
 
 ```
-./install.sh                 launcher, start menu entry (Graphics), double click on .rsc files
+./install.sh                 launcher, start menu entry (Development), double click on .rsc files
 ./install.sh --set-default   become the default for .rsc even if another program is registered
 ./install.sh --uninstall     remove everything again
 ```
